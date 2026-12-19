@@ -1,5 +1,5 @@
 """
-Benchmark: three Transformer designs with the same parameter budget (~217K),
+Benchmark: five language-model designs with the same parameter budget (~217K),
 trained the same way on the same text:
 
     GPT-2 style              the classic 2019 design: dense, full attention
@@ -7,8 +7,13 @@ trained the same way on the same text:
                              GQA, sliding/full attention, attention sinks
     DeepSeek-V4-Flash style  MLA, SWA/CSA/HCA compressed attention, mHC, MoE,
                              multi-token prediction
+    Mamba-3 style            not a Transformer: a state-space model with a
+                             fixed-size state instead of a KV cache
+    AlphaSharpe              hybrid built for fast generation: Mamba-3 layers,
+                             one compressed latent-attention layer, MoE
 
-    python main.py                   # train all three and compare
+    python main.py                   # train gpt-oss, DeepSeek, Mamba-3, AlphaSharpe
+    python main.py --models gpt2 gpt-oss deepseek mamba3 alphasharpe
     python main.py --steps 3000      # train longer
     python main.py --device mps      # cpu | mps | cuda (default: cuda if available)
 
@@ -19,6 +24,8 @@ Code:
     demo/tiny_gpt_oss.py          gpt-oss style
     demo/tiny_deepseek_flash.py   DeepSeek-V4-Flash style: MLA, SWA/CSA/HCA
                                   attention, mHC, MoE, multi-token prediction
+    demo/tiny_mamba3.py           Mamba-3 style: trapezoidal, complex-valued SSM
+    demo/tiny_alphasharpe.py      AlphaSharpe
 
 Gluon kernels run only on an NVIDIA GPU, at inference time. On a GPU the script
 also checks each model's Gluon output against its PyTorch output.
@@ -33,9 +40,11 @@ from pathlib import Path
 import torch
 
 from demo import gluon_ops
+from demo.tiny_alphasharpe import AlphaSharpeConfig, TinyAlphaSharpe
 from demo.tiny_deepseek_flash import DeepSeekFlashConfig, TinyDeepSeekFlash
 from demo.tiny_gpt import GPTConfig, TinyGPT
 from demo.tiny_gpt_oss import GPTOSSConfig, TinyGPTOSS
+from demo.tiny_mamba3 import Mamba3Config, TinyMamba3
 
 BLOCK_SIZE = 64
 
@@ -48,6 +57,8 @@ def parse_args():
     p.add_argument("--eval-batches", type=int, default=50)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--models", nargs="+", choices=["gpt2", "gpt-oss", "deepseek", "mamba3", "alphasharpe"],
+                   default=["gpt-oss", "deepseek", "mamba3", "alphasharpe"])
     return p.parse_args()
 
 
@@ -115,11 +126,14 @@ def train(model, data, args):
 def evaluate(model, data, args):
     model.eval()
     gen = torch.Generator().manual_seed(1234)  # same validation batches for both
-    losses = []
+    losses, correct = [], 0
     for _ in range(args.eval_batches):
         x, y = get_batch(data, args.batch_size, gen, args.device)
-        losses.append(model.loss(x, y)[1].item())
-    return sum(losses) / len(losses)
+        logits = model(x)
+        losses.append(torch.nn.functional.cross_entropy(logits.flatten(0, 1), y.flatten()).item())
+        correct += (logits.argmax(-1) == y).sum().item()
+    accuracy = correct / (args.eval_batches * args.batch_size * BLOCK_SIZE)
+    return sum(losses) / len(losses), accuracy
 
 
 @torch.no_grad()
@@ -167,11 +181,14 @@ def main():
     if not use_gluon:
         print("No NVIDIA GPU in use: Gluon kernels skipped, PyTorch ops used instead.")
 
-    builders = [
-        lambda: TinyGPT(GPTConfig(vocab, block_size=BLOCK_SIZE)),
-        lambda: TinyGPTOSS(GPTOSSConfig(vocab, block_size=BLOCK_SIZE)),
-        lambda: TinyDeepSeekFlash(DeepSeekFlashConfig(vocab, block_size=BLOCK_SIZE)),
-    ]
+    all_builders = {
+        "gpt2": lambda: TinyGPT(GPTConfig(vocab, block_size=BLOCK_SIZE)),
+        "gpt-oss": lambda: TinyGPTOSS(GPTOSSConfig(vocab, block_size=BLOCK_SIZE)),
+        "deepseek": lambda: TinyDeepSeekFlash(DeepSeekFlashConfig(vocab, block_size=BLOCK_SIZE)),
+        "mamba3": lambda: TinyMamba3(Mamba3Config(vocab, block_size=BLOCK_SIZE)),
+        "alphasharpe": lambda: TinyAlphaSharpe(AlphaSharpeConfig(vocab, block_size=BLOCK_SIZE)),
+    }
+    builders = [all_builders[name] for name in args.models]
     names, results, samples = [], [], []
     for build in builders:
         torch.manual_seed(args.seed)
@@ -183,8 +200,8 @@ def main():
         if use_gluon:
             check_gluon(model, val_data, args)
 
-        train_loss = evaluate(model, train_data, args)
-        val_loss = evaluate(model, val_data, args)
+        train_loss, _ = evaluate(model, train_data, args)
+        val_loss, val_acc = evaluate(model, val_data, args)
         one = torch.zeros(1, BLOCK_SIZE, dtype=torch.long, device=args.device)
         batch = torch.zeros(args.batch_size, BLOCK_SIZE, dtype=torch.long, device=args.device)
         prompt = torch.tensor([[chars.index(c) for c in "The model "]], device=args.device)
@@ -196,14 +213,15 @@ def main():
             "training-set loss (nats/char)": (train_loss, None),
             "validation loss (nats/char)": (val_loss, "low"),
             "validation perplexity": (math.exp(val_loss), "low"),
+            "validation accuracy (next char, %)": (100 * val_acc, "high"),
             "training speed (tokens/s)": (tok_per_s, "high"),
             "forward latency, 1 x 64 (ms)": (1000 * time_it(lambda: model(one), args.device, 30), "low"),
             f"forward throughput, {args.batch_size} x 64 (tokens/s)": (
                 batch.numel() / time_it(lambda: model(batch), args.device, 10), "high"),
             "generation speed (tokens/s)": (
                 n_gen / time_it(lambda: generate(model, prompt, n_gen), args.device, 1), "high"),
-            "KV cache at 64 tokens (floats)": (model.kv_cache_floats(BLOCK_SIZE), "low"),
-            "KV cache at 1M tokens (floats)": (model.kv_cache_floats(2**20), "low"),
+            "KV cache / state at 64 tokens (floats)": (model.kv_cache_floats(BLOCK_SIZE), "low"),
+            "KV cache / state at 1M tokens (floats)": (model.kv_cache_floats(2**20), "low"),
         })
         torch.manual_seed(args.seed)
         samples.append((model.name, "".join(chars[i] for i in generate(model, prompt, 200)[0].tolist())))
@@ -226,7 +244,8 @@ def main():
     print(rule_line)
     print("* = best. Validation loss is the quality measure; lower means better next-character prediction.")
     print("Speeds come from small PyTorch models where the DeepSeek attention is computed densely with")
-    print("masks, so they show overhead, not the gains of a real sparse-attention kernel.")
+    print("masks, so they show overhead, not the gains of a real sparse-attention kernel. Generation here")
+    print("recomputes the 64-token context for every token; bench_long_context.py measures cached decoding.")
 
     for name, text in samples:
         print(f"\n--- {name} sample ---\n{text}")

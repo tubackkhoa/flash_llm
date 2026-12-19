@@ -8,6 +8,7 @@ Entries are stored along the second-to-last axis, so a per-head cache has shape
             adding a token never copies what's already cached. A compressed
             cache stores one entry per `tokens_per_entry` tokens.
     Window  keeps only the most recent `size` entries (sliding-window layers)
+    State   a fixed-size recurrent state (Mamba-3 layers), replaced every step
 """
 
 import torch
@@ -27,6 +28,7 @@ class Buffer:
 
     def append(self, x):  # x: (*lead, n, dim)
         n = x.shape[-2]
+        assert self.len + n <= self.data.shape[-2], "cache is full: allocate it for more tokens"
         self.data[..., self.len : self.len + n, :] = x
         self.len += n
 
@@ -59,6 +61,20 @@ class Window:
 
     def floats(self):
         return self.view().numel()
+
+
+class State:
+    """A fixed-size recurrent state (state-space layers such as Mamba-3): the same size at
+    every context length, overwritten each step."""
+
+    def __init__(self, shape, device):
+        self.data = torch.zeros(*shape, device=device)
+
+    def fill_random(self, n_tokens):
+        self.data.normal_()
+
+    def floats(self):
+        return self.data.numel()
 
 
 class Cache:

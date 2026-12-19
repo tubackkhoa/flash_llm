@@ -418,9 +418,10 @@ class TinyDeepSeekFlash(nn.Module):
         """Returns (loss to optimise, next-token cross-entropy)."""
         h, indexer_aux = self.hidden(idx)
         ce = F.cross_entropy(self.lm_head(self.norm(h)).flatten(0, 1), targets.flatten())
-        # MTP: at position t, use h_t and token t+1 (= targets[t]) to predict targets[t+1]
+        # MTP: at position t, use h_t and token t+1 (= idx[t+1]) to predict targets[t+1]. The
+        # input is used, not targets[t], so targets may be masked with -100 (ignored positions).
         T = idx.shape[1]
-        h2 = self.mtp(h[:, :-1], self.embed(targets[:, :-1]), self.cos[: T - 1], self.sin[: T - 1])
+        h2 = self.mtp(h[:, :-1], self.embed(idx[:, 1:]), self.cos[: T - 1], self.sin[: T - 1])
         mtp_ce = F.cross_entropy(self.lm_head(self.norm(h2)).flatten(0, 1), targets[:, 1:].flatten())
         return ce + self.cfg.mtp_weight * mtp_ce + self.cfg.indexer_weight * indexer_aux, ce
 

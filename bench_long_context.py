@@ -1,6 +1,7 @@
 """
 Long-context generation benchmark: decoding speed and KV-cache size for the
-GPT-2-style, gpt-oss-style and DeepSeek-V4-Flash-style models.
+GPT-2-style, gpt-oss-style, DeepSeek-V4-Flash-style, Mamba-3-style and
+AlphaSharpe models.
 
 For each context length L, each model starts with a KV cache that already holds
 L tokens and generates --tokens more, one at a time (batch 1).
@@ -14,7 +15,8 @@ weights are untrained for the same reason.
 Before timing, the script checks that each model's cached decoding gives the
 same logits as running the full sequence through it.
 
-    python bench_long_context.py
+    python bench_long_context.py                     # gpt-oss, DeepSeek, Mamba-3, AlphaSharpe
+    python bench_long_context.py --models gpt2 gpt-oss deepseek mamba3 alphasharpe
     python bench_long_context.py --contexts 1024 65536 1048576 --tokens 64
 """
 
@@ -24,17 +26,28 @@ import time
 
 import torch
 
+from demo.tiny_alphasharpe import AlphaSharpeConfig, TinyAlphaSharpe
 from demo.tiny_deepseek_flash import DeepSeekFlashConfig, TinyDeepSeekFlash
 from demo.tiny_gpt import GPTConfig, TinyGPT
 from demo.tiny_gpt_oss import GPTOSSConfig, TinyGPTOSS
+from demo.tiny_mamba3 import Mamba3Config, TinyMamba3
 
 VOCAB = 96  # same character vocabulary size as main.py
+
+MODELS = {
+    "gpt2": lambda: TinyGPT(GPTConfig(VOCAB)),
+    "gpt-oss": lambda: TinyGPTOSS(GPTOSSConfig(VOCAB)),
+    "deepseek": lambda: TinyDeepSeekFlash(DeepSeekFlashConfig(VOCAB)),
+    "mamba3": lambda: TinyMamba3(Mamba3Config(VOCAB)),
+    "alphasharpe": lambda: TinyAlphaSharpe(AlphaSharpeConfig(VOCAB)),
+}
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--contexts", type=int, nargs="+", default=[1024, 4096, 16384, 65536, 262144, 1048576])
     p.add_argument("--tokens", type=int, default=32, help="tokens generated per measurement")
+    p.add_argument("--models", nargs="+", choices=list(MODELS), default=["gpt-oss", "deepseek", "mamba3", "alphasharpe"])
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -58,7 +71,7 @@ def check_cached_decoding(model, device):
 @torch.no_grad()
 def time_decoding(model, context, n_tokens, device):
     """Returns (tokens per second, median of 3 runs; cache size in MB at `context` tokens)."""
-    cache = model.new_cache(context + n_tokens + 4, device)
+    cache = model.new_cache(context + 3 * n_tokens + 4, device)  # 2 warm-up tokens + 3 timed runs
     cache.fill_random(context)
     cache_mb = cache.floats() * 4 / 2**20
     token = torch.zeros(1, dtype=torch.long, device=device)
@@ -91,12 +104,7 @@ def print_table(title, contexts, names, rows, fmt, best):
 def main():
     args = parse_args()
     torch.manual_seed(0)
-    models = [
-        TinyGPT(GPTConfig(VOCAB)),
-        TinyGPTOSS(GPTOSSConfig(VOCAB)),
-        TinyDeepSeekFlash(DeepSeekFlashConfig(VOCAB)),
-    ]
-    models = [m.to(args.device).eval() for m in models]
+    models = [MODELS[name]().to(args.device).eval() for name in args.models]
     names = [m.name for m in models]
     print(f"device: {args.device}, batch 1, {args.tokens} generated tokens per measurement")
 
@@ -116,11 +124,12 @@ def main():
 
     print_table("Generation speed (tokens/s, higher is better)", args.contexts, names, speed_rows,
                 lambda v: f"{v:,.0f}", max)
-    print_table("KV cache size (MB, lower is better)", args.contexts, names, cache_rows,
+    print_table("KV cache / recurrent state size (MB, lower is better)", args.contexts, names, cache_rows,
                 lambda v: f"{v:,.2f}" if v < 10 else f"{v:,.0f}", min)
     print("\n* = best. GPT-2 caches K and V for every token in every layer; gpt-oss only for its full-")
     print("attention layers (sliding layers keep 16 tokens) and with 2 shared K/V heads; DeepSeek keeps a")
-    print("small latent per entry, and only for compressed blocks beyond a 16-token window.")
+    print("small latent per entry, and only for compressed blocks beyond a 16-token window. Mamba-3 keeps")
+    print("a fixed-size state; AlphaSharpe keeps 3 such states plus one latent per 16 tokens in one layer.")
 
 
 if __name__ == "__main__":
