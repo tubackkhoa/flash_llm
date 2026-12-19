@@ -56,8 +56,9 @@ def resolve_dtype(dtype, device):
 # ======== 学习率 ========
 def get_lr(current_step, total_steps, lr, warmup_ratio=0.0):
     warmup = max(1, int(warmup_ratio * total_steps)) if warmup_ratio > 0 else 0
-    if current_step < warmup:
-        return lr * (current_step + 1) / warmup
+    # Training loops pass one-based steps; step 0 is before the first update.
+    if warmup > 0 and current_step <= warmup:
+        return lr * current_step / warmup
     angle = math.pi * (current_step - warmup) / max(1, total_steps - warmup)
     return lr * (0.1 + 0.45 * (1 + math.cos(angle)))
 
@@ -88,16 +89,12 @@ def setup_seed(seed: int):
 def lm_checkpoint(lm_config, weight='full_sft', model=None, optimizer=None, epoch=0, step=0, wandb=None, save_dir='../checkpoints', **kwargs):
     os.makedirs(save_dir, exist_ok=True)
     moe_path = '_moe' if lm_config.use_moe else ''
-    ckp_path = f'{save_dir}/{weight}_{lm_config.hidden_size}{moe_path}.pth'
     resume_path = f'{save_dir}/{weight}_{lm_config.hidden_size}{moe_path}_resume.pth'
 
     if model is not None:
         raw_model = model.module if isinstance(model, DistributedDataParallel) else model
         raw_model = getattr(raw_model, '_orig_mod', raw_model)
         state_dict = {k: v.cpu() for k, v in raw_model.state_dict().items()}
-        ckp_tmp = ckp_path + '.tmp'
-        torch.save({k: v.half() for k, v in state_dict.items()}, ckp_tmp)
-        os.replace(ckp_tmp, ckp_path)
         wandb_id = None
         if wandb:
             if hasattr(wandb, 'get_run'):
@@ -148,8 +145,9 @@ def init_model(lm_config, from_weight='pretrain', tokenizer_path='../model', sav
     if from_weight!= 'none':
         moe_suffix = '_moe' if lm_config.use_moe else ''
         weight_path = f'{save_dir}/{from_weight}_{lm_config.hidden_size}{moe_suffix}.pth'
-        weights = torch.load(weight_path, map_location=device)
+        weights = torch.load(weight_path, map_location='cpu')
         model.load_state_dict(weights, strict=False)
+        del weights
 
     get_model_params(model, lm_config)
     Logger(f'Trainable Params: {sum(p.numel() for p in model.parameters() if p.requires_grad) / 1e6:.3f}M')
