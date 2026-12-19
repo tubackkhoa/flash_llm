@@ -2,7 +2,9 @@
 # Note: It is not recommended to re-train the tokenizer. MiniMind already includes one. This script is for learning and reference only. Training models with different tokenizers will lead to inconsistent outputs and reduce model reusability in the community.
 import os
 import json
-from tokenizers import decoders, models, pre_tokenizers, trainers, Tokenizer
+import sys
+import argparse
+from tokenizers import decoders, models, normalizers, pre_tokenizers, trainers, Tokenizer
 
 DATA_PATH = '../dataset/sft_t2t_mini.jsonl'
 TOKENIZER_DIR = '../model_learn_tokenizer/'
@@ -42,8 +44,11 @@ def get_texts(data_path, max_lines=MAX_LINES):
             f'继续训练只会得到一个空词表。'
         )
 
-def train_tokenizer(data_path, tokenizer_dir, vocab_size, special_tokens_num=SPECIAL_TOKENS_NUM):
+def train_tokenizer(data_path, tokenizer_dir, vocab_size, special_tokens_num=SPECIAL_TOKENS_NUM,
+                    texts=None, normalize_nfc=False, chat_template=None):
     tokenizer = Tokenizer(models.BPE())
+    if normalize_nfc:  # Vietnamese diacritics: one code point instead of base + combining marks
+        tokenizer.normalizer = normalizers.NFC()
     tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     
     special_tokens_list = [
@@ -67,7 +72,7 @@ def train_tokenizer(data_path, tokenizer_dir, vocab_size, special_tokens_num=SPE
         initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
         special_tokens=all_special_tokens
     )
-    texts = get_texts(data_path)
+    texts = texts if texts is not None else get_texts(data_path)
     tokenizer.train_from_iterator(texts, trainer=trainer)
     tokenizer.decoder = decoders.ByteLevel()
     tokenizer.add_special_tokens(special_tokens_list)
@@ -121,6 +126,8 @@ def train_tokenizer(data_path, tokenizer_dir, vocab_size, special_tokens_num=SPE
         "chat_template": "{%- if tools %}\n    {{- '<|im_start|>system\\n' }}\n    {%- if messages[0].role == 'system' %}\n        {{- messages[0].content + '\\n\\n' }}\n    {%- endif %}\n    {{- \"# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\" }}\n    {%- for tool in tools %}\n        {{- \"\\n\" }}\n        {{- tool | tojson }}\n    {%- endfor %}\n    {{- \"\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call><|im_end|>\\n\" }}\n{%- else %}\n    {%- if messages[0].role == 'system' %}\n        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}\n    {%- endif %}\n{%- endif %}\n{%- set ns = namespace(multi_step_tool=true, last_query_index=messages|length - 1) %}\n{%- for message in messages[::-1] %}\n    {%- set index = (messages|length - 1) - loop.index0 %}\n    {%- if ns.multi_step_tool and message.role == \"user\" and message.content is string and not(message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}\n        {%- set ns.multi_step_tool = false %}\n        {%- set ns.last_query_index = index %}\n    {%- endif %}\n{%- endfor %}\n{%- for message in messages %}\n    {%- if message.content is string %}\n        {%- set content = message.content %}\n    {%- else %}\n        {%- set content = '' %}\n    {%- endif %}\n    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) %}\n        {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}\n    {%- elif message.role == \"assistant\" %}\n        {%- set reasoning_content = '' %}\n        {%- if message.reasoning_content is string %}\n            {%- set reasoning_content = message.reasoning_content %}\n        {%- else %}\n            {%- if '</think>' in content %}\n                {%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}\n                {%- set content = content.split('</think>')[-1].lstrip('\\n') %}\n            {%- endif %}\n        {%- endif %}\n        {%- if true %}\n            {{- '<|im_start|>' + message.role + '\\n<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}\n        {%- endif %}\n        {%- if message.tool_calls %}\n            {%- for tool_call in message.tool_calls %}\n                {%- if (loop.first and content) or (not loop.first) %}\n                    {{- '\\n' }}\n                {%- endif %}\n                {%- if tool_call.function %}\n                    {%- set tool_call = tool_call.function %}\n                {%- endif %}\n                {{- '<tool_call>\\n{\"name\": \"' }}\n                {{- tool_call.name }}\n                {{- '\", \"arguments\": ' }}\n                {%- if tool_call.arguments is string %}\n                    {{- tool_call.arguments }}\n                {%- else %}\n                    {{- tool_call.arguments | tojson }}\n                {%- endif %}\n                {{- '}\\n</tool_call>' }}\n            {%- endfor %}\n        {%- endif %}\n        {{- '<|im_end|>\\n' }}\n    {%- elif message.role == \"tool\" %}\n        {%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n            {{- '<|im_start|>user' }}\n        {%- endif %}\n        {{- '\\n<tool_response>\\n' }}\n        {{- content }}\n        {{- '\\n</tool_response>' }}\n        {%- if loop.last or (messages[loop.index0 + 1].role != \"tool\") %}\n            {{- '<|im_end|>\\n' }}\n        {%- endif %}\n    {%- endif %}\n{%- endfor %}\n{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n' }}\n    {%- if open_thinking is defined and open_thinking is true %}\n        {{- '<think>\\n' }}\n    {%- else %}\n        {{- '<think>\\n\\n</think>\\n\\n' }}\n    {%- endif %}\n{%- endif %}",
         "tokenizer_class": "PreTrainedTokenizerFast"
     }
+    if chat_template is not None:
+        config["chat_template"] = chat_template
 
     with open(os.path.join(tokenizer_dir, "tokenizer_config.json"), "w", encoding="utf-8") as f:
         json.dump(config, f, ensure_ascii=False, indent=4)
@@ -184,6 +191,55 @@ def eval_tokenizer(tokenizer_dir):
             print(f'Token ID: {str(display_ids):15} -> Raw: {str(raw_tokens):20} -> Decode Str: {current_decode}')
             token_cache = []
 
+# Plain ChatML (no <think> block), used by the Vietnamese preset and MiniMind-Flash
+CHATML_TEMPLATE = (
+    "{%- for message in messages %}"
+    "{{- '<|im_start|>' + message.role + '\\n' + message.content + '<|im_end|>' + '\\n' }}"
+    "{%- endfor %}"
+    "{%- if add_generation_prompt %}{{- '<|im_start|>assistant\\n' }}{%- endif %}"
+)
+
+VI_TEST_TEXTS = [
+    "Trí tuệ nhân tạo là một lĩnh vực của khoa học máy tính, nghiên cứu cách tạo ra những cỗ máy có khả năng "
+    "suy nghĩ và học hỏi như con người. Ngày nay, trí tuệ nhân tạo được ứng dụng rộng rãi trong y tế, giáo dục, "
+    "giao thông và nhiều ngành nghề khác, giúp con người làm việc hiệu quả hơn.",
+    "Chào bạn! Hôm nay trời Hà Nội se lạnh, mình vừa pha một tách cà phê sữa nóng. Bạn có muốn nghe mình kể "
+    "về chuyến đi Đà Lạt cuối tuần trước không? Ở đó có rất nhiều hoa và những con dốc thơ mộng.",
+]
+
+
 if __name__ == '__main__':
-    train_tokenizer(DATA_PATH, TOKENIZER_DIR, VOCAB_SIZE)
-    eval_tokenizer(TOKENIZER_DIR)
+    ap = argparse.ArgumentParser(description="Train a byte-level BPE tokenizer")
+    ap.add_argument("--preset", choices=["default", "vi"], default="default",
+                    help="vi: Vietnamese-first tokenizer from dataset/vi (see scripts/prepare_vi_data.py)")
+    ap.add_argument("--vocab_size", type=int, default=None)
+    ap.add_argument("--out_dir", default=None)
+    ap.add_argument("--max_chars", type=int, default=300_000_000, help="vi preset: characters of text to train on")
+    args = ap.parse_args()
+    if args.preset == "default":
+        train_tokenizer(DATA_PATH, args.out_dir or TOKENIZER_DIR, args.vocab_size or VOCAB_SIZE)
+        eval_tokenizer(args.out_dir or TOKENIZER_DIR)
+    else:
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        sys.path.insert(0, root)
+        from scripts.prepare_vi_data import iter_texts
+        raw = os.path.join(root, "dataset", "vi", "raw")
+        vi = sorted(os.path.join(raw, f) for f in os.listdir(raw) if f.startswith("vi_") and f.endswith(".parquet"))
+        en = [os.path.join(raw, "en_000.parquet")] if os.path.exists(os.path.join(raw, "en_000.parquet")) else []
+        sft = os.path.join(root, "dataset", "vi", "sft.jsonl")
+
+        def texts():  # ~80% Vietnamese web, ~10% English, ~10% chat
+            yield from iter_texts(vi, int(args.max_chars * 0.8))
+            yield from iter_texts(en, int(args.max_chars * 0.1))
+            yield from iter_texts([sft], int(args.max_chars * 0.1))
+
+        out_dir = args.out_dir or os.path.join(root, "model_vi")
+        train_tokenizer(None, out_dir, args.vocab_size or 16384, texts=texts(), normalize_nfc=True,
+                        chat_template=CHATML_TEMPLATE)
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained(out_dir)
+        print(f"vocab {len(tok)}")
+        for t in VI_TEST_TEXTS:
+            print(f"Vietnamese: {len(t)} chars -> {len(tok.encode(t))} tokens ({len(t) / len(tok.encode(t)):.2f} chars/token)")
+        msgs = [{"role": "user", "content": "Xin chào"}, {"role": "assistant", "content": "Chào bạn!"}]
+        print(repr(tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)))

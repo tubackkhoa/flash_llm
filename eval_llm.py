@@ -10,7 +10,58 @@ from model.model_lora import *
 from trainer.trainer_utils import setup_seed, get_model_params
 warnings.filterwarnings('ignore')
 
+PROMPTS = {
+    'en': [
+        'What are you good at?',
+        'Why is the sky blue?',
+        'Write a Python function that computes the Fibonacci sequence',
+        'Explain the basic process of photosynthesis',
+        'If it rains tomorrow, how should I prepare before going out?',
+        'Compare the pros and cons of cats and dogs as pets',
+        'Explain what machine learning is',
+        'Recommend some famous dishes from around the world',
+    ],
+    'vi': [
+        'Bạn giỏi về lĩnh vực gì?',
+        'Tại sao bầu trời có màu xanh?',
+        'Hãy viết một hàm Python tính dãy Fibonacci',
+        'Giải thích quá trình cơ bản của quang hợp',
+        'Nếu ngày mai trời mưa, tôi nên chuẩn bị gì khi ra ngoài?',
+        'So sánh ưu và nhược điểm của mèo và chó khi nuôi làm thú cưng',
+        'Giải thích học máy là gì',
+        'Gợi ý một số món ăn nổi tiếng của Việt Nam',
+    ],
+    'zh': [
+        '你有什么特长？',
+        '为什么天空是蓝色的',
+        '请用Python写一个计算斐波那契数列的函数',
+        '解释一下"光合作用"的基本过程',
+        '如果明天下雨，我应该如何出门',
+        '比较一下猫和狗作为宠物的优缺点',
+        '解释什么是机器学习',
+        '推荐一些中国的美食',
+    ],
+}
+
 def init_model(args):
+    if args.flash:  # checkpoint from trainer/train_flash.py (MiniMind-Flash or MiniMind)
+        from model.model_flash import load_flash, quantize_int8
+        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
+        int8 = bool(args.int8) and torch.device(args.device).type == 'cpu'
+        arch = torch.load(args.flash, map_location='cpu').get('arch', 'flash')
+        if arch == 'flash':
+            total, used = load_flash(args.flash).param_counts()  # counted before int8 packing
+            model = load_flash(args.flash, device=args.device, int8=int8)
+            name = 'MiniMind-Flash'
+        else:
+            from bench_speed import load_minimind
+            model = load_minimind(args.flash)
+            used = sum(p.numel() for p in model.parameters())
+            model = quantize_int8(model) if int8 else model.to(args.device)
+            name = 'MiniMind'
+        if torch.device(args.device).type == 'mps': model = model.half()
+        print(f'{name}: {used / 1e6:.1f}M params at inference on {args.device}{" (int8)" if int8 else ""}')
+        return model, tokenizer
     tokenizer = AutoTokenizer.from_pretrained(args.load_from)
     if os.path.basename(os.path.normpath(args.load_from)) == 'model':
         model = MiniMindForCausalLM(MiniMindConfig(
@@ -32,39 +83,35 @@ def init_model(args):
     return model.eval().to(args.device), tokenizer
 
 def main():
-    parser = argparse.ArgumentParser(description="MiniMind模型推理与对话")
-    parser.add_argument('--load_from', default='model', type=str, help="模型加载路径（model=原生torch权重，其他路径=transformers格式）")
-    parser.add_argument('--save_dir', default='out', type=str, help="模型权重目录")
-    parser.add_argument('--weight', default='full_sft', type=str, help="权重名称前缀（pretrain, full_sft, rlhf, reason, ppo_actor, grpo, spo）")
-    parser.add_argument('--lora_weight', default='None', type=str, help="LoRA权重名称（None表示不使用，可选：lora_identity, lora_medical）")
-    parser.add_argument('--lora_rank', default=16, type=int, help="LoRA rank，需与训练时一致（默认16）")
-    parser.add_argument('--hidden_size', default=768, type=int, help="隐藏层维度")
-    parser.add_argument('--num_hidden_layers', default=8, type=int, help="隐藏层数量")
-    parser.add_argument('--use_moe', default=0, type=int, choices=[0, 1], help="是否使用MoE架构（0=否，1=是）")
-    parser.add_argument('--inference_rope_scaling', default=False, action='store_true', help="启用RoPE位置编码外推（4倍，仅解决位置编码问题）")
-    parser.add_argument('--max_new_tokens', default=8192, type=int, help="最大生成长度（注意：并非模型实际长文本能力）")
-    parser.add_argument('--temperature', default=0.85, type=float, help="生成温度，控制随机性（0-1，越大越随机）")
-    parser.add_argument('--top_p', default=0.95, type=float, help="nucleus采样阈值（0-1）")
-    parser.add_argument('--open_thinking', default=0, type=int, help="是否开启自适应思考（0=否，1=是）")
-    parser.add_argument('--historys', default=0, type=int, help="携带历史对话轮数（需为偶数，0表示不携带历史）")
-    parser.add_argument('--show_speed', default=1, type=int, help="显示decode速度（tokens/s）")
-    parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu', type=str, help="运行设备")
+    parser = argparse.ArgumentParser(description="MiniMind model inference and chat")
+    parser.add_argument('--load_from', default='model', type=str, help="Load path (model = native torch weights, any other path = transformers format)")
+    parser.add_argument('--save_dir', default='out', type=str, help="Directory containing model weights")
+    parser.add_argument('--weight', default='full_sft', type=str, help="Weight name prefix (pretrain, full_sft, rlhf, reason, ppo_actor, grpo, spo)")
+    parser.add_argument('--lora_weight', default='None', type=str, help="LoRA weight name (None = disabled; e.g. lora_identity, lora_medical)")
+    parser.add_argument('--lora_rank', default=16, type=int, help="LoRA rank, must match training (default 16)")
+    parser.add_argument('--hidden_size', default=768, type=int, help="Hidden size")
+    parser.add_argument('--num_hidden_layers', default=8, type=int, help="Number of hidden layers")
+    parser.add_argument('--use_moe', default=0, type=int, choices=[0, 1], help="Use MoE architecture (0 = no, 1 = yes)")
+    parser.add_argument('--inference_rope_scaling', default=False, action='store_true', help="Enable RoPE extrapolation (4x; only fixes positional encoding, not long-context ability)")
+    parser.add_argument('--max_new_tokens', default=8192, type=int, help="Max new tokens (not the model's real long-text ability)")
+    parser.add_argument('--temperature', default=0.85, type=float, help="Sampling temperature (0-1, higher = more random)")
+    parser.add_argument('--top_p', default=0.95, type=float, help="Nucleus sampling threshold (0-1)")
+    parser.add_argument('--open_thinking', default=0, type=int, help="Enable adaptive thinking (0 = no, 1 = yes)")
+    parser.add_argument('--historys', default=0, type=int, help="Number of history messages to keep (even number, 0 = no history)")
+    parser.add_argument('--show_speed', default=1, type=int, help="Show decode speed (tokens/s)")
+    parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu', type=str, help="Device")
+    parser.add_argument('--lang', default='en', type=str, choices=list(PROMPTS), help="Language of the auto-test prompts")
+    parser.add_argument('--flash', default=None, type=str, help="checkpoint from trainer/train_flash.py, Flash or MiniMind (e.g. out/flash_sft_small.pth, out/minimind_sft_small.pth); overrides --load_from")
+    parser.add_argument('--tokenizer', default='model_vi', type=str, help="Tokenizer for --flash checkpoints")
+    parser.add_argument('--int8', default=1, type=int, help="--flash on CPU: int8 weights (faster, 4x less RAM)")
+    parser.add_argument('--speculative', default=1, type=int, help="--flash: MTP speculative decoding (same output distribution)")
     args = parser.parse_args()
     
-    prompts = [
-        '你有什么特长？',
-        '为什么天空是蓝色的',
-        '请用Python写一个计算斐波那契数列的函数',
-        '解释一下"光合作用"的基本过程',
-        '如果明天下雨，我应该如何出门',
-        '比较一下猫和狗作为宠物的优缺点',
-        '解释什么是机器学习',
-        '推荐一些中国的美食'
-    ]
-    
+    prompts = PROMPTS[args.lang]
+
     conversation = []
     model, tokenizer = init_model(args)
-    input_mode = int(input('[0] 自动测试\n[1] 手动输入\n'))
+    input_mode = int(input('[0] Auto test\n[1] Manual input\n'))
     streamer = TextStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
     
     prompt_iter = prompts if input_mode == 0 else iter(lambda: input('💬: '), '')
@@ -73,8 +120,8 @@ def main():
         if input_mode == 0: print(f'💬: {prompt}')
         conversation = conversation[-args.historys:] if args.historys else []
         conversation.append({"role": "user", "content": prompt})
-        if 'pretrain' in args.weight:
-            inputs = tokenizer.bos_token + prompt
+        if 'pretrain' in (args.flash or args.weight):
+            inputs = prompt if args.flash else tokenizer.bos_token + prompt
         else:
             inputs = tokenizer.apply_chat_template(conversation, tokenize=False, add_generation_prompt=True, open_thinking=bool(args.open_thinking))
         
@@ -86,12 +133,15 @@ def main():
             inputs=inputs["input_ids"], attention_mask=inputs["attention_mask"],
             max_new_tokens=args.max_new_tokens, do_sample=True, streamer=streamer,
             pad_token_id=tokenizer.pad_token_id, eos_token_id=tokenizer.eos_token_id,
-            top_p=args.top_p, temperature=args.temperature, repetition_penalty=1
+            top_p=args.top_p, temperature=args.temperature, repetition_penalty=1,
+            **({'speculative': bool(args.speculative)} if args.flash else {})
         )
         response = tokenizer.decode(generated_ids[0][len(inputs["input_ids"][0]):], skip_special_tokens=True)
         conversation.append({"role": "assistant", "content": response})
         gen_tokens = len(generated_ids[0]) - len(inputs["input_ids"][0])
-        print(f'\n[Speed]: {gen_tokens / (time.time() - st):.2f} tokens/s\n\n') if args.show_speed else print('\n\n')
+        acc = getattr(model, 'last_stats', {}).get('draft_acceptance')
+        acc = f', MTP draft acceptance {acc:.0%}' if acc is not None else ''
+        print(f'\n[Speed]: {gen_tokens / (time.time() - st):.2f} tokens/s{acc}\n\n') if args.show_speed else print('\n\n')
 
 if __name__ == "__main__":
     try:
