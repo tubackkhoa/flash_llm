@@ -5,6 +5,8 @@
 writes into --out:
     model_int8.onnx    CPU model (dynamic int8 weights): Linux / ARM robots, onnxruntime
     model_int4.onnx    CPU model (int4 weights and embedding, blocks of 32): smallest and fastest
+    *_decode.onnx      the same for exactly one new token (fewer graph nodes per token)
+    *_spec.onnx        two tokens per call: MTP drafts the next one, the model checks it
     model.onnx         the same in float32 (reference; --keep_fp32)
     mlx_int4.safetensors  pre-quantized MLX weights for Apple silicon: loads in ~0.1 s
                        (load_flash_mlx accepts it directly)
@@ -151,7 +153,7 @@ class FlashStep(nn.Module):
             x = x + y
             x = x + b.mlp(rms(x, b.mlp_norm.weight, b.mlp_norm.eps))
         h = rms(x[:, -1], self.m.norm.weight, self.m.norm.eps)
-        return (h @ self.head, *out)
+        return (h @ self.head, x[:, -1], *out)  # logits, hidden (pre-norm, feeds the MTP draft), states
 
 
 class DecodeStep(FlashStep):
@@ -216,7 +218,89 @@ class DecodeStep(FlashStep):
                 out.append(kv)
             x = x + y
             x = x + b.mlp(rms(x, b.mlp_norm.weight, b.mlp_norm.eps))
-        return (rms(x, self.m.norm.weight, self.m.norm.eps) @ self.head, *out)
+        return (rms(x, self.m.norm.weight, self.m.norm.eps) @ self.head, x, *out)
+
+
+class SpecStep(DecodeStep):
+    """Speculative decoding step with the built-in MTP module as the draft model. Inputs: the
+    token just chosen (not yet in the state), the hidden state of the previous position, pos
+    and the states. Inside, MTP drafts the token after it (greedy), then the model runs both
+    tokens at once (the matmuls take 2 rows; only the Mamba-3 recurrence is unrolled), so one
+    call gives the logits of both positions. Outputs: logits (2, V), hidden (2, d), draft (1,),
+    the Mamba states after the first token (s1_*, to roll back a rejected draft; the attention
+    caches are just cut by one), then all states after both tokens (new_*)."""
+
+    def draft(self, h, tok):
+        m = self.m.mtp
+        e = self.m.embed_tokens(tok)
+        x = m.proj(torch.cat([rms(h, m.norm_h.weight, m.norm_h.eps), rms(e, m.norm_e.weight, m.norm_e.eps)], dim=-1))
+        x = x + m.mlp(rms(x, m.mlp_norm.weight, m.mlp_norm.eps))
+        return (rms(x, m.norm.weight, m.norm.eps) @ self.head).argmax(-1)  # (1,)
+
+    def mamba2(self, mx, u, h, kp, xp, angle0):
+        H, P, N = mx.H, mx.P, mx.N
+        z, x, Bp, Cp, dd_dt, dd_A, trap, theta = mx.in_proj(u).split(mx.split, dim=-1)  # u: (2, d)
+        dt = F.softplus(dd_dt + mx.dt_bias)  # (2, H)
+        A = (-heavy_tail(dd_A)).clamp(max=-mx.A_floor)
+        lam = torch.sigmoid(trap)
+        da = (math.pi * torch.tanh(theta)).unsqueeze(1) * dt.unsqueeze(-1)  # (2, H, n)
+        a1 = angle0 + da[0:1]
+        a2 = a1 + da[1:2]
+        angles = torch.cat([a1, a2], dim=0)
+        x = x.view(2, H, P)
+        k = rotate(rms(Bp, mx.B_norm.weight, mx.B_norm.eps).unsqueeze(1) + mx.B_bias, angles)  # (2, H, N)
+        q = rotate(rms(Cp, mx.C_norm.weight, mx.C_norm.eps).unsqueeze(1) + mx.C_bias, angles)
+        alpha = torch.exp(dt * A)
+        al = alpha.view(2, H, 1, 1)
+        be = (alpha * dt * (1 - lam)).view(2, H, 1, 1)
+        ga = (lam * dt).view(2, H, 1, 1)
+        outer = x.unsqueeze(-1) * k.unsqueeze(-2)  # (2, H, P, N)
+        h1 = h * al[0:1] + be[0:1] * (xp.unsqueeze(-1) * kp.unsqueeze(-2)) + ga[0:1] * outer[0:1]
+        h2 = h1 * al[1:2] + be[1:2] * outer[0:1] + ga[1:2] * outer[1:2]
+        y = (torch.cat([h1, h2], dim=0) @ q.unsqueeze(-1)).view(2, H, P) + mx.D.view(1, H, 1) * x
+        y = rms(y.view(2, H * P) * F.silu(z), mx.out_norm.weight, mx.out_norm.eps)
+        two_pi = 2 * math.pi
+        return (mx.out_proj(y), (h1, k[0:1], x[0:1], torch.remainder(a1, two_pi)),
+                (h2, k[1:2], x[1:2], torch.remainder(a2, two_pi)))
+
+    def mla2(self, i, at, u, cos, sin, kv_past):
+        H, Dn, Dr, Dv, Dc = at.H, at.Dn, at.Dr, at.Dv, at.Dc
+        q = at.q_proj(u).view(2, H, Dn + Dr).transpose(0, 1)           # (H, 2, Dn + Dr)
+        q_rope = rope(q[..., Dn:], cos, sin)                            # cos: (2, Dr)
+        ckr = at.kv_down(u)
+        entry = torch.cat([rms(ckr[:, :Dc], at.kv_norm.weight, at.kv_norm.eps), rope(ckr[:, Dc:], cos, sin)], dim=-1)
+        kv = torch.cat([kv_past, entry.unsqueeze(0)], dim=1)            # (1, S + 2, Dc + Dr)
+        lat, kr = kv[0, :, :Dc], kv[0, :, Dc:]
+        S2 = kv.shape[1]
+        scores = ((q[..., :Dn] @ getattr(self, f"wk{i}")) @ lat.t() + q_rope @ kr.t()) * at.scale  # (H, 2, S + 2)
+        # the first new token must not see the second
+        hide = (torch.arange(2)[:, None] == 0) & (torch.arange(S2)[None, :] == S2 - 1)
+        scores = scores.masked_fill(hide, float("-inf"))
+        out = (scores.softmax(-1) @ lat) @ getattr(self, f"wv{i}")      # (H, 2, Dv)
+        return at.o_proj(out.transpose(0, 1).reshape(2, H * Dv)), kv
+
+    def forward(self, input_ids, h_prev, pos, *states):
+        tok = input_ids.view(1)
+        d = self.draft(h_prev, tok)
+        p = pos.view(1)
+        idx = torch.cat([p, p + 1])
+        cos, sin = self.cos.index_select(0, idx), self.sin.index_select(0, idx)  # (2, Dr)
+        x = self.m.embed_tokens(torch.cat([tok, d]))                    # (2, d)
+        first, out, s = [], [], 0
+        for i, b in enumerate(self.m.layers):
+            u = rms(x, b.mixer_norm.weight, b.mixer_norm.eps)
+            if b.kind == "M":
+                y, n1, n2 = self.mamba2(b.mixer, u, *states[s:s + 4])
+                s += 4
+                first += list(n1)
+                out += list(n2)
+            else:
+                y, kv = self.mla2(i, b.mixer, u, cos, sin, states[s])
+                s += 1
+                out.append(kv)
+            x = x + y
+            x = x + b.mlp(rms(x, b.mlp_norm.weight, b.mlp_norm.eps))
+        return (rms(x, self.m.norm.weight, self.m.norm.eps) @ self.head, x, d, *first, *out)
 
 
 def state_specs(model):
@@ -236,19 +320,22 @@ def empty_states(specs):
     return [torch.zeros(*[0 if d == "S" else d for d in shape]) for _, shape in specs]
 
 
-def export_onnx(model, path, max_ctx, decode=False):
-    step = (DecodeStep if decode else FlashStep)(model, max_ctx).eval()
+def export_onnx(model, path, max_ctx, decode=False, spec=False):
+    step = (SpecStep if spec else DecodeStep if decode else FlashStep)(model, max_ctx).eval()
     specs = state_specs(model)
-    if decode:  # traced with a non-empty cache: the shapes along S stay symbolic
-        ids = torch.tensor([[5]])
-        st = [torch.randn(*[3 if d == "S" else d for d in shape]) * 0.1 for _, shape in specs]
-        args = (ids, torch.tensor(3), *st)
-    else:
-        ids = torch.tensor([[5, 6, 7, 8]])
-        args = (ids, torch.tensor(0), *empty_states(specs))
     names_in = ["input_ids", "pos"] + [n for n, _ in specs]
-    names_out = ["logits"] + [f"new_{n}" for n, _ in specs]
-    dyn = {} if decode else {"input_ids": {1: "T"}}
+    names_out = ["logits", "hidden"] + [f"new_{n}" for n, _ in specs]
+    if decode or spec:  # traced with a non-empty cache: the shapes along S stay symbolic
+        st = [torch.randn(*[3 if d == "S" else d for d in shape]) * 0.1 for _, shape in specs]
+        args = (torch.tensor([[5]]), torch.tensor(3), *st)
+    else:
+        args = (torch.tensor([[5, 6, 7, 8]]), torch.tensor(0), *empty_states(specs))
+    if spec:
+        args = (args[0], torch.randn(1, model.config.hidden_size) * 0.5, *args[1:])
+        names_in.insert(1, "h_prev")
+        mamba = [n for n, _ in specs if n.startswith("m")]
+        names_out = ["logits", "hidden", "draft"] + [f"s1_{n}" for n in mamba] + [f"new_{n}" for n, _ in specs]
+    dyn = {} if (decode or spec) else {"input_ids": {1: "T"}}
     for n, shape in specs:
         if "S" in shape:
             dyn[n] = {1: "S"}
@@ -257,6 +344,29 @@ def export_onnx(model, path, max_ctx, decode=False):
         torch.onnx.export(step, args, path, input_names=names_in, output_names=names_out,
                           dynamic_axes=dyn, opset_version=17, dynamo=False)
     return step, specs
+
+
+def check_spec(model, path_step, path_dec, path_spec, specs, tok_ids):
+    """The spec graph against two single-token decode calls: same draft as the PyTorch MTP,
+    same logits, and states after one and after two tokens."""
+    import onnxruntime as ort
+    run = lambda sess, feeds: dict(zip([o.name for o in sess.get_outputs()], sess.run(None, feeds)))
+    st_s, dec, spc = (ort.InferenceSession(p, providers=["CPUExecutionProvider"]) for p in (path_step, path_dec, path_spec))
+    names = [n for n, _ in specs]
+    r = run(st_s, dict(zip(names, [s.numpy() for s in empty_states(specs)]), input_ids=np.array([tok_ids]), pos=np.array(0)))
+    pos, tok = len(tok_ids), int(r["logits"][0].argmax())
+    states, hidden = [r[f"new_{n}"] for n in names], r["hidden"].reshape(1, -1)
+    sp = run(spc, dict(zip(names, states), input_ids=np.array([[tok]]), h_prev=hidden, pos=np.array(pos)))
+    d = int(sp["draft"][0])
+    with torch.no_grad():
+        m = model.mtp(torch.tensor(hidden).view(1, 1, -1), model.embed_tokens(torch.tensor([[tok]])))
+        d_ref = int(model.lm_head(m)[0, -1].argmax())
+    a = run(dec, dict(zip(names, states), input_ids=np.array([[tok]]), pos=np.array(pos)))
+    b = run(dec, dict(zip(names, [a[f"new_{n}"] for n in names]), input_ids=np.array([[d]]), pos=np.array(pos + 1)))
+    err = max(np.abs(sp["logits"][0] - a["logits"][0]).max(), np.abs(sp["logits"][1] - b["logits"][0]).max(),
+              max(np.abs(sp[f"s1_{n}"] - a[f"new_{n}"]).max() for n in names if n.startswith("m")),
+              max(np.abs(sp[f"new_{n}"] - b[f"new_{n}"]).max() for n in names))
+    return err, d == d_ref
 
 
 def check_onnx(model, step, path, specs, tok_ids, decode_path=None):
@@ -273,11 +383,11 @@ def check_onnx(model, step, path, specs, tok_ids, decode_path=None):
     feeds = dict(zip(names, st), input_ids=np.array([tok_ids[:half]]), pos=np.array(0))
     out = sess.run(None, feeds)
     err = [np.abs(out[0][0] - ref[half - 1]).max()]
-    st = out[1:]
+    st = out[2:]
     for t in range(half, len(tok_ids)):
         out = dec.run(None, dict(zip(names, st), input_ids=np.array([[tok_ids[t]]]), pos=np.array(t)))
         err.append(np.abs(out[0][0] - ref[t]).max())
-        st = out[1:]
+        st = out[2:]
     return max(err), float(np.abs(ref).max())
 
 
@@ -343,19 +453,30 @@ def main():
     export_onnx(model, fp32_dec, args.max_ctx, decode=True)
     err, _ = check_onnx(model, step, fp32, specs, ids, fp32_dec)
     print(f"ONNX float32 decode graph -> {fp32_dec}; max logit difference {err:.2e}")
+    fp32_spec = os.path.join(args.out, "model_spec.onnx")
+    if model.mtp is not None:
+        export_onnx(model, fp32_spec, args.max_ctx, spec=True)
+        err, same = check_spec(model, fp32, fp32_dec, fp32_spec, specs, ids)
+        print(f"ONNX float32 speculative graph (MTP draft) -> {fp32_spec}; max difference vs 2 decode steps {err:.2e}, "
+              f"draft matches PyTorch MTP: {same}")
     int8 = os.path.join(args.out, "model_int8.onnx")
     quantize_int8(fp32, int8)
     quantize_int8(fp32_dec, int8.replace(".onnx", "_decode.onnx"))
+    if model.mtp is not None:
+        quantize_int8(fp32_spec, int8.replace(".onnx", "_spec.onnx"))
     err8, _ = check_onnx(model, step, int8, specs, ids, int8.replace(".onnx", "_decode.onnx"))
     print(f"ONNX int8 -> {int8} + _decode ({os.path.getsize(int8) / 1e6:.0f} MB each); max logit difference {err8:.2f}")
     int4 = os.path.join(args.out, "model_int4.onnx")
     quantize_int4(fp32, int4)
     quantize_int4(fp32_dec, int4.replace(".onnx", "_decode.onnx"))
+    if model.mtp is not None:
+        quantize_int4(fp32_spec, int4.replace(".onnx", "_spec.onnx"))
     err4, _ = check_onnx(model, step, int4, specs, ids, int4.replace(".onnx", "_decode.onnx"))
     print(f"ONNX int4 -> {int4} + _decode ({os.path.getsize(int4) / 1e6:.0f} MB each); max logit difference {err4:.2f}")
     if not args.keep_fp32:
-        os.remove(fp32)
-        os.remove(fp32_dec)
+        for f in (fp32, fp32_dec, fp32_spec):
+            if os.path.exists(f):
+                os.remove(f)
 
     shutil.copy(os.path.join(args.tokenizer, "tokenizer.json"), os.path.join(args.out, "tokenizer.json"))
     meta = {

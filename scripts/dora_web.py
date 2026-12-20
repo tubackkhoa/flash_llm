@@ -170,7 +170,7 @@ def state_kb(d):
 
 class App:
     def __init__(self, args):
-        self.base = Dora(args.folder, model=args.model, threads=args.threads, max_ctx=args.max_ctx)
+        self.base = Dora(args.folder, model=args.model, threads=args.threads, max_ctx=args.max_ctx, spec=args.spec)
         self.key = args.key
         self.max_sessions = args.max_sessions
         self.sessions = OrderedDict()  # sid -> Dora (least recently used first)
@@ -282,6 +282,7 @@ def main():
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--threads", type=int, default=None)
     ap.add_argument("--max_ctx", type=int, default=1024)
+    ap.add_argument("--spec", action="store_true", help="MTP speculative decoding (helps int4 a little, costs RAM)")
     ap.add_argument("--max_sessions", type=int, default=64, help="conversations kept in memory (oldest dropped)")
     ap.add_argument("--key", default=None, help="require ?key=... in the URL; 'auto' makes a random one")
     args = ap.parse_args()
