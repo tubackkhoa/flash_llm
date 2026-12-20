@@ -43,7 +43,41 @@ PROMPTS = {
     ],
 }
 
+class MLXFlash:
+    """MiniMind-Flash on MLX (model/model_flash_mlx.py) behind the same generate() call as the
+    PyTorch models, with a transformers streamer."""
+
+    def __init__(self, path, bits):
+        from model.model_flash_mlx import load_flash_mlx
+        self.model = load_flash_mlx(path, dtype='float16', bits=bits)
+
+    @property
+    def last_stats(self):
+        return self.model.last_stats
+
+    def generate(self, inputs, max_new_tokens, streamer=None, eos_token_id=None, temperature=0.85, top_p=0.85,
+                 repetition_penalty=1.0, do_sample=True, speculative=True, **kwargs):
+        if streamer:
+            streamer.put(inputs.cpu())
+        put = (lambda t: streamer.put(torch.tensor([t]))) if streamer else None
+        ids = self.model.generate(inputs[0].tolist(), max_new_tokens=max_new_tokens, temperature=temperature,
+                                  top_p=top_p, eos_token_id=eos_token_id, do_sample=do_sample,
+                                  repetition_penalty=repetition_penalty, speculative=speculative, stream=put)
+        if streamer:
+            streamer.end()
+        return torch.tensor([ids])
+
+
 def init_model(args):
+    if args.flash and args.mlx:
+        arch = torch.load(args.flash, map_location='cpu').get('arch', 'flash')
+        assert arch == 'flash', '--mlx supports MiniMind-Flash checkpoints only'
+        from model.model_flash import load_flash
+        _, used = load_flash(args.flash).param_counts()
+        print(f'MiniMind-Flash: {used / 1e6:.1f}M params at inference on MLX '
+              f'({f"int{args.bits}" if args.bits else "fp16"})')
+        args.device = 'cpu'  # token ids stay on the CPU; MLX runs on the GPU
+        return MLXFlash(args.flash, args.bits), AutoTokenizer.from_pretrained(args.tokenizer)
     if args.flash:  # checkpoint from trainer/train_flash.py (MiniMind-Flash or MiniMind)
         from model.model_flash import load_flash, quantize_int8
         tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
@@ -105,6 +139,8 @@ def main():
     parser.add_argument('--tokenizer', default='model_vi', type=str, help="Tokenizer for --flash checkpoints")
     parser.add_argument('--int8', default=1, type=int, help="--flash on CPU: int8 weights (faster, 4x less RAM)")
     parser.add_argument('--speculative', default=1, type=int, help="--flash: MTP speculative decoding (same output distribution)")
+    parser.add_argument('--mlx', default=0, type=int, help="--flash: run MiniMind-Flash with MLX on the Apple GPU (fastest on a Mac)")
+    parser.add_argument('--bits', default=4, type=int, choices=[0, 4, 8], help="--mlx: weight quantization (0 = fp16)")
     args = parser.parse_args()
     
     prompts = PROMPTS[args.lang]
