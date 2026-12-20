@@ -5,6 +5,7 @@ Vietnamese data pipeline for MiniMind-Flash. Run the steps in order:
     python scripts/prepare_vi_data.py sft         # Vietnamese chat / role-play data + companion persona
     python trainer/train_tokenizer.py --preset vi # Vietnamese-first BPE tokenizer -> model_vi/
     python scripts/prepare_vi_data.py tokenize    # -> dataset/vi/pretrain.bin, sft_ids.bin, sft_mask.bin
+    python scripts/prepare_vi_data.py mix         # optional: conversation-leaning pretraining mix -> dataset/vi_mix/
 
 Sources (all openly licensed or published for LLM training on Hugging Face):
     epfml/FineWeb2-HQ, vie_Latn      Vietnamese web text, top 10% of FineWeb-2 by a quality model (ODC-BY)
@@ -34,12 +35,30 @@ OUT = os.path.join(ROOT, "dataset", "vi")
 RAW = os.path.join(OUT, "raw")
 
 # The companion's identity. Change the name/description here and re-run `sft` + `tokenize`.
+NAME = "Dora"
 PERSONA = {
-    "name": "Mây",
-    "system": ("Bạn là Mây, một người bạn đồng hành AI thân thiện, ấm áp và tinh tế. "
-               "Mây trò chuyện bằng tiếng Việt tự nhiên, xưng \"mình\" và gọi người dùng là \"bạn\", "
+    "name": NAME,
+    "system": (f"Bạn là {NAME}, một người bạn đồng hành AI thân thiện, ấm áp và tinh tế. "
+               f"{NAME} trò chuyện bằng tiếng Việt tự nhiên, xưng \"mình\" và gọi người dùng là \"bạn\", "
                "biết lắng nghe, quan tâm đến cảm xúc của người dùng và trả lời ngắn gọn, chân thành."),
 }
+
+
+# Retrieval-augmented chat: passages found by a search go into the system prompt under this
+# header; the model is trained (scripts/distill_vi.py rag) to answer from them in its own voice.
+RAG_HEADER = "Thông tin tham khảo (chỉ dùng nếu liên quan đến câu hỏi):"
+
+
+def rag_system(passages):
+    return PERSONA["system"] + "\n\n" + RAG_HEADER + "\n" + "\n\n".join(passages)
+
+
+OLD_NAMES = re.compile(r"\b(là|tên) Mây\b")  # earlier name; "mây" alone is the word "cloud"
+
+
+def rename_persona(text):
+    """Data generated under an earlier persona name -> the current one."""
+    return OLD_NAMES.sub(lambda m: f"{m.group(1)} {NAME}", text)
 
 
 ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")  # machine-translation artifacts
@@ -250,6 +269,12 @@ def tokenize(args):
     assert len(tok) <= 65535, "uint16 storage needs a vocabulary below 65536"
     eot = tok.convert_tokens_to_ids("<|endoftext|>")
 
+    if not args.skip_pretrain:
+        tokenize_pretrain(tok, eot)
+    pack_sft(tok, eot, args.sft_file, args.sft_out, args.sft_seq_len)
+
+
+def tokenize_pretrain(tok, eot):
     # pretraining stream: doc <|endoftext|> doc <|endoftext|> ...
     dst = os.path.join(OUT, "pretrain.bin")
     files = sorted(os.path.join(RAW, f) for f in os.listdir(RAW) if f.endswith(".parquet"))
@@ -278,14 +303,16 @@ def tokenize(args):
     os.replace(dst + ".tmp", dst)
     print(f"\nwrote {dst}: {n_tok / 1e6:.1f}M tokens ({n_chr / n_tok:.2f} chars/token)")
 
+
+def pack_sft(tok, eot, src, out_dir, T):
     # chat data: whole conversations packed into rows of seq_len; mask = 1 on assistant tokens
     # (including each reply's closing <|im_end|>, so the model learns to stop)
-    T = args.sft_seq_len
+    os.makedirs(out_dir, exist_ok=True)
     nl = tok("\n", add_special_tokens=False)["input_ids"]
     rows_ids, rows_mask = [], []
     cur_ids, cur_mask = [], []
     dropped = 0
-    with open(os.path.join(OUT, "sft.jsonl"), encoding="utf-8") as f:
+    with open(src, encoding="utf-8") as f:
         for line in f:
             msgs = json.loads(line)["conversations"]
             ids, mask = [], []
@@ -310,13 +337,133 @@ def tokenize(args):
         rows_mask.append(cur_mask + [0] * (T - len(cur_mask)))
     ids = np.array(rows_ids, dtype=np.uint16)
     mask = np.array(rows_mask, dtype=np.uint8)
-    ids.tofile(os.path.join(OUT, "sft_ids.bin"))
-    mask.tofile(os.path.join(OUT, "sft_mask.bin"))
-    with open(os.path.join(OUT, "sft_meta.json"), "w") as f:
+    ids.tofile(os.path.join(out_dir, "sft_ids.bin"))
+    mask.tofile(os.path.join(out_dir, "sft_mask.bin"))
+    with open(os.path.join(out_dir, "sft_meta.json"), "w") as f:
         json.dump({"seq_len": T, "rows": len(ids)}, f)
     fill = (ids != eot).mean()
     print(f"wrote {len(ids)} packed SFT rows of {T} tokens ({fill:.0%} filled, {mask.sum() / 1e6:.1f}M trained tokens, "
           f"{dropped} conversations dropped)")
+
+
+# ---------------------------------------------------------------------------
+# Conversation-leaning pretraining mix
+# ---------------------------------------------------------------------------
+WIKI_EN = [re.compile(r"Information of (.+?) is on wikipedia", re.I),
+           re.compile(r"Give me information about (.+?) from the wiki", re.I),
+           re.compile(r"Can you provide information about (.+?)\??(?: from the encyclopedia)?\??,? in ", re.I)]
+WIKI_ASK = ["{e} là gì?", "Cho mình biết về {e} nhé.", "Bạn biết gì về {e}?", "Kể mình nghe về {e} đi.",
+            "Giới thiệu về {e} giúp mình.", "{e} là gì vậy bạn?", "Mình muốn tìm hiểu về {e}."]
+
+
+def chat_text(msgs):
+    return "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in msgs)
+
+
+def mix(args):
+    """A pretraining stream that leans towards conversation: simple coherent stories, knowledge
+    as question/answer chats, textbook-style text, some web text and the chat data, shuffled
+    together at document level -> dataset/vi_mix/pretrain.bin."""
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfFileSystem
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(args.tokenizer)
+    eot = tok.convert_tokens_to_ids("<|endoftext|>")
+    fs = HfFileSystem()
+    rng = random.Random(0)
+    docs, counts = [], {}
+
+    def take(name, texts, budget_m):
+        """Tokenize documents from `texts` until budget_m million tokens."""
+        budget, n, batch = budget_m * 1e6, 0, []
+        if budget <= 0:
+            return
+
+        def flush():
+            nonlocal n
+            for ids in tok(batch, add_special_tokens=False)["input_ids"]:
+                docs.append(np.array(ids + [eot], dtype=np.uint16))
+                n += len(ids) + 1
+            batch.clear()
+        for t in texts:
+            batch.append(t)
+            if len(batch) == 1000:
+                flush()
+                print(f"\r{name}: {n / 1e6:.1f}M / {budget_m}M tokens", end="", flush=True)
+                if n >= budget:
+                    break
+        if batch and n < budget:
+            flush()
+        counts[name] = n
+        print(f"\r{name}: {n / 1e6:.1f}M tokens{' ' * 20}")
+
+    def parquet_rows(pattern, column):
+        for path in sorted(fs.glob(pattern)):
+            pf = pq.ParquetFile(fs.open(path, block_size=8 << 20))
+            for rg in range(pf.metadata.num_row_groups):
+                yield from pf.read_row_group(rg, columns=[column]).column(column).to_pylist()
+
+    def stories():  # nampdn-ai/tinystories-vietnamese (MIT): TinyStories translated to Vietnamese
+        for t in parquet_rows("datasets/nampdn-ai/tinystories-vietnamese/*.parquet", "vi"):
+            if t and len(t) > 200:
+                yield nfc(t).strip()
+
+    def wiki():  # lamhieu/wikipedia_dialogue_vi (MIT): Vietnamese Wikipedia articles as Q/A chats
+        for msgs in parquet_rows("datasets/lamhieu/wikipedia_dialogue_vi/**/*.parquet", "messages"):
+            q, a = nfc(msgs[1]["content"]).strip(), nfc(msgs[-1]["content"]).strip()
+            if len(a) < args.wiki_min_chars:  # mostly bot-made stubs (species, asteroids, communes)
+                continue
+            for pat in WIKI_EN:  # questions asked in English -> ask in Vietnamese
+                m = pat.search(q)
+                if m:
+                    q = rng.choice(WIKI_ASK).format(e=m.group(1).strip())
+                    break
+            yield chat_text([{"role": "user", "content": q}, {"role": "assistant", "content": a[:4000]}])
+
+    def textbooks():  # sailor2/sea-synthetic (Apache-2.0), Vietnamese: synthetic textbook units
+        with fs.open("datasets/sailor2/sea-synthetic/vietnamese/chunk_1.jsonl", "r", encoding="utf-8",
+                     block_size=8 << 20) as f:
+            for line in f:
+                t = json.loads(line)["text"]
+                if t and len(t) > 300:
+                    yield nfc(t).strip()
+
+    def web():  # the FineWeb2-HQ Vietnamese shards from `download`
+        yield from iter_texts(sorted(os.path.join(RAW, f) for f in os.listdir(RAW) if f.startswith("vi_")))
+
+    def gpt4():  # lamhieu/alpaca_gpt4_dialogue_vi (MIT): Alpaca prompts answered by GPT-4, in Vietnamese
+        for msgs in parquet_rows("datasets/lamhieu/alpaca_gpt4_dialogue_vi/**/*.parquet", "messages"):
+            msgs = _clean_msgs([m for m in msgs if m["role"] != "system"])
+            if msgs:
+                yield chat_text(msgs)
+
+    def chats():  # the SFT conversations (incl. the distilled replies), in the chat format
+        rows = []
+        for path in (os.path.join(OUT, "sft.jsonl"), os.path.join(OUT, "distill", "sft.jsonl")):
+            if os.path.exists(path):
+                rows += [json.loads(l)["conversations"] for l in open(path, encoding="utf-8")]
+        if args.spoken_chats:  # for a voice assistant: leave out replies with markdown, lists or emoji
+            written = re.compile(r"\*\*|^#+\s|```|^\s*[-*•+]\s|^\s*\d+[.)]\s|[\U0001F000-\U0001FAFF\u2600-\u27BF]", re.M)
+            rows = [m for m in rows if not any(written.search(x["content"]) for x in m if x["role"] == "assistant")]
+        rng.shuffle(rows)
+        for msgs in rows:
+            yield chat_text(msgs)
+
+    take("stories", stories(), args.stories_m)
+    take("wiki_qa", wiki(), args.wiki_m)
+    take("textbooks", textbooks(), args.textbook_m)
+    take("web", web(), args.web_m)
+    take("chat", chats(), args.chat_m)
+    take("gpt4_chat", gpt4(), args.gpt4_m)
+    rng.shuffle(docs)
+    out_dir = os.path.join(ROOT, "dataset", args.out)
+    os.makedirs(out_dir, exist_ok=True)
+    dst = os.path.join(out_dir, "pretrain.bin")
+    np.concatenate(docs).tofile(dst + ".tmp")
+    os.replace(dst + ".tmp", dst)
+    total = sum(counts.values())
+    print(f"wrote {dst}: {total / 1e6:.1f}M tokens, " + ", ".join(f"{k} {v / total:.0%}" for k, v in counts.items()))
 
 
 if __name__ == "__main__":
@@ -330,5 +477,19 @@ if __name__ == "__main__":
     t = sub.add_parser("tokenize")
     t.add_argument("--tokenizer", default=os.path.join(ROOT, "model_vi"))
     t.add_argument("--sft_seq_len", type=int, default=1024)
+    t.add_argument("--sft_file", default=os.path.join(OUT, "sft.jsonl"), help="conversations to pack")
+    t.add_argument("--sft_out", default=OUT, help="folder for sft_ids.bin, sft_mask.bin, sft_meta.json")
+    t.add_argument("--skip_pretrain", action="store_true", help="only pack the SFT conversations")
+    m = sub.add_parser("mix", help="conversation-leaning pretraining stream -> dataset/vi_mix/pretrain.bin")
+    m.add_argument("--tokenizer", default=os.path.join(ROOT, "model_vi"))
+    m.add_argument("--stories_m", type=float, default=36, help="million tokens of Vietnamese TinyStories")
+    m.add_argument("--wiki_m", type=float, default=18, help="million tokens of Wikipedia Q/A chats")
+    m.add_argument("--textbook_m", type=float, default=18, help="million tokens of synthetic textbooks")
+    m.add_argument("--web_m", type=float, default=30, help="million tokens of FineWeb2-HQ web text")
+    m.add_argument("--chat_m", type=float, default=18, help="million tokens of chat data (all there is if less)")
+    m.add_argument("--gpt4_m", type=float, default=0, help="million tokens of GPT-4 answered Alpaca chats")
+    m.add_argument("--spoken_chats", action="store_true", help="only chats whose replies could be read aloud")
+    m.add_argument("--wiki_min_chars", type=int, default=600)
+    m.add_argument("--out", default="vi_mix", help="folder under dataset/")
     args = p.parse_args()
-    {"download": download, "sft": sft, "tokenize": tokenize}[args.cmd](args)
+    {"download": download, "sft": sft, "tokenize": tokenize, "mix": mix}[args.cmd](args)
