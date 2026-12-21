@@ -56,6 +56,7 @@ PAGE = r"""<!DOCTYPE html>
   form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); background:var(--card); max-width:760px; width:100%; margin:0 auto; }
   #text { flex:1; font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
   #mic.on { background:#dc2626; color:#fff; border-color:#dc2626; }
+  .user.live { opacity:.55; }
   #mic.on.paused { background:#9a3412; border-color:#9a3412; opacity:.75; }
   select { font:inherit; font-size:14px; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:10px; padding:6px 8px; }
 </style></head>
@@ -128,9 +129,10 @@ function speakNew(text, done) {
   speechSynthesis.speak(u);
 }
 
-async function send(text) {
+async function send(text, fromBox = false) {
   text = text.trim(); if (!text || busy) return;
-  busy = true; $("send").disabled = true; $("text").value = "";
+  busy = true; $("send").disabled = true;
+  if (fromBox) $("text").value = "";
   add("msg user", text);
   const bot = add("msg bot", "…"); let reply = ""; spoken = 0;
   const t0 = performance.now(); let first = 0;
@@ -158,10 +160,10 @@ async function send(text) {
     }
     speakNew(reply, true);
   } catch (e) { bot.textContent = "Lỗi: " + e.message; }
-  busy = false; $("send").disabled = false; $("text").focus(); resumeMic();
+  busy = false; $("send").disabled = false; if (fromBox) $("text").focus(); resumeMic();
 }
 
-$("f").onsubmit = e => { e.preventDefault(); unlockSpeech(); send($("text").value); };
+$("f").onsubmit = e => { e.preventDefault(); unlockSpeech(); send($("text").value, true); };
 $("reset").onclick = async () => {
   await fetch("reset?key=" + encodeURIComponent(key), {method: "POST", body: JSON.stringify({sid, model})});
   if (window.speechSynthesis) speechSynthesis.cancel();
@@ -192,12 +194,19 @@ if (!SR || !window.isSecureContext) {
     showMic();
   };
   resumeMic = listen;
+  // what is heard shows as a faint bubble in the chat (the text box is left alone), and the
+  // finished sentence is sent at once
+  let live = null;
+  const dropLive = () => { live?.remove(); live = null; };
   rec.onresult = e => {
-    const r = e.results[e.results.length - 1]; $("text").value = r[0].transcript;
-    if (r.isFinal && r[0].transcript.trim()) { rec.stop(); send(r[0].transcript); }
+    const r = e.results[e.results.length - 1], heard = r[0].transcript.trim();
+    if (!heard) return;
+    if (r.isFinal) { dropLive(); rec.stop(); send(heard); return; }
+    if (!live) live = add("msg user live", heard); else live.textContent = heard;
+    $("log").scrollTop = $("log").scrollHeight;
   };
   rec.onerror = e => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { micOn = false; showMic(); } };
-  rec.onend = () => { listening = false; showMic(); if (micOn) waiting = setTimeout(listen, 250); };
+  rec.onend = () => { listening = false; dropLive(); showMic(); if (micOn) waiting = setTimeout(listen, 250); };
   $("mic").onclick = () => {
     micOn = !micOn;
     if (micOn) { unlockSpeech(); if (window.speechSynthesis) speechSynthesis.cancel(); listen(); }
