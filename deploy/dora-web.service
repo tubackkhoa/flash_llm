@@ -4,8 +4,10 @@
 #             or DORA_KEY=<secret> to require http://server:7860/?key=<secret>
 #             systemctl daemon-reload && systemctl enable --now dora-web
 #   logs:     journalctl -u dora-web -f
-# /root/dora_edge holds the export (scripts/export_flash.py), dora_runtime.py, dora_web.py and a
-# venv with onnxruntime, numpy and tokenizers.
+# /root/dora_edge holds the Flash export (scripts/export_flash.py), the Qwen LoRA export in
+# lora-0.6b/ (scripts/export_qwen.py), dora_runtime.py, qwen_runtime.py, dora_web.py and a venv with
+# onnxruntime, onnxruntime-genai, numpy and tokenizers. The first model listed is the page's default;
+# the page has a menu to switch. https for the microphone: deploy/Caddyfile.
 [Unit]
 Description=Dora web chat (ONNX, CPU)
 After=network-online.target
@@ -16,11 +18,12 @@ Type=simple
 WorkingDirectory=/root/dora_edge
 EnvironmentFile=/etc/dora-web.env
 Environment=DORA_MODEL=model_int8.onnx DORA_PORT=7860 PYTHONUNBUFFERED=1
-ExecStart=/root/dora_edge/.venv/bin/python dora_web.py /root/dora_edge --model ${DORA_MODEL} --host 0.0.0.0 --port ${DORA_PORT} --threads 1 --key=${DORA_KEY}
+ExecStart=/root/dora_edge/.venv/bin/python dora_web.py lora-0.6b=/root/dora_edge/lora-0.6b flash-20m=/root/dora_edge --model ${DORA_MODEL} --host 0.0.0.0 --port ${DORA_PORT} --threads 1 --qwen_sessions 2 --key=${DORA_KEY}
 Restart=always
 RestartSec=3
-# keep a runaway process from taking the whole machine
-MemoryMax=600M
+# keep a runaway process from taking the whole machine: both models ~850 MB, + ~235 MB per
+# Qwen conversation (2 kept), + ~1 MB per Flash conversation
+MemoryMax=1500M
 Nice=-5
 
 [Install]

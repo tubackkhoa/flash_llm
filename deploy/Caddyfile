@@ -1,0 +1,25 @@
+# https in front of dora_web.py (browsers allow the microphone only on https).
+# No domain needed: <ip with dashes>.sslip.io resolves to that IP, e.g. 203-0-113-7.sslip.io.
+# Caddy gets a Let's Encrypt certificate on its own. This setup uses port 443 only (the
+# TLS-ALPN challenge), so port 80 can stay with another app.
+#
+#   apt-get install -y caddy
+#   cp deploy/Caddyfile /etc/caddy/Caddyfile
+#   echo 'DORA_HOST=203-0-113-7.sslip.io' > /etc/default/caddy-dora     # your server's name
+#   systemctl edit caddy   ->   [Service]  EnvironmentFile=/etc/default/caddy-dora
+#   systemctl restart caddy
+{
+	auto_https disable_redirects
+	http_port 8081
+}
+
+{$DORA_HOST}:443 {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:7860 {
+		flush_interval -1
+	}
+}

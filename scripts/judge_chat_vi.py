@@ -8,6 +8,7 @@ position bias) and picks the more natural companion.
     python scripts/judge_chat_vi.py out/A.pth out/B.pth                      # local Qwen3-4B judge
     set -a; . ~/.config/minimind/teachers.env; set +a
     python scripts/judge_chat_vi.py out/A.pth out/B.pth --judge api:deepseek-flash
+    python scripts/judge_chat_vi.py out/qwen_edge/dora_int4 out/flash_dora_voice2.pth --judge api:deepseek-flash
 """
 import argparse
 import os
@@ -73,6 +74,23 @@ JUDGE_SYSTEM = (
     "nhược điểm. Độ dài không phải là ưu điểm. Chỉ trả lời đúng một từ: A, B hoặc HÒA.")
 
 
+def converse_onnx_qwen(path, args):
+    """A folder written by scripts/export_qwen.py (int4 ONNX + onnxruntime-genai): the exact model
+    that is deployed, through scripts/qwen_runtime.py."""
+    from qwen_runtime import QwenDora
+    d = QwenDora(path, seed=args.seed, temperature=args.temperature,
+                 repetition_penalty=args.repetition_penalty, max_new_tokens=args.max_new_tokens)
+    convs = []
+    for turns in SCENARIOS:
+        d.reset()
+        msgs = []
+        for u in turns:
+            msgs.append({"role": "user", "content": u})
+            msgs.append({"role": "assistant", "content": d.reply(u)})
+        convs.append(msgs)
+    return convs
+
+
 def converse_hf(path, args):
     """A Hugging Face model folder (e.g. minimind-3), run with mlx_lm and its own tokenizer."""
     from mlx_lm import load, generate
@@ -99,6 +117,8 @@ def converse(path, tok, args, think=False):
     then ends with <think>, the thought stays in the history (as in training), and only the
     spoken part is shown to the judge."""
     if os.path.isdir(path):
+        if os.path.exists(os.path.join(path, "genai_config.json")):
+            return converse_onnx_qwen(path, args)
         return converse_hf(path, args)
     model = load_flash_mlx(path, bits=4)
     open_id = tok.convert_tokens_to_ids("<think>")
