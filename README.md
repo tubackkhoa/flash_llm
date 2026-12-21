@@ -15,19 +15,11 @@ Dự án phát triển từ [MiniMind](https://github.com/jingyaogong/minimind) 
 
 ## Ví dụ hội thoại
 
-> **Bạn:** chào dora  
-> **Dora:** Chào bạn, mình là Dora đây. Hôm nay bạn thế nào?  
-> **Bạn:** hôm nay mình hơi mệt  
-> **Dora:** Ôi, bạn mệt vậy à? Bạn thấy trong người thế nào rồi? Kể mình nghe chút đi.  
-> **Bạn:** công việc nhiều quá làm không xuể  
-> **Dora:** Ôi, nghe bạn nói vậy mình thấy thương quá. Làm nhiều quá thì ai cũng kiệt sức thôi. Bạn đang phải chịu chuyện gì mà vất vả thế?  
-> **Bạn:** chắc tối nay mình nghỉ ngơi sớm thôi  
-> **Dora:** Ừ, bạn nghỉ sớm cho khỏe nhé. Tối nay nhớ uống nước ấm và ngủ đủ giấc nha.  
-> **Bạn:** cảm ơn dora nhé chúc ngủ ngon  
-> **Dora:** Cảm ơn bạn nhiều nha, mình cũng chúc bạn một giấc ngủ thật ngon. Hẹn gặp lại bạn ngày mai!
+<p align="center"><img src="images/dora_demo.gif" width="560" alt="Dora trò chuyện 5 lượt qua giọng nói"></p>
 
-Đây là một lần chạy thật, nguyên văn. Lời người dùng viết thường, không dấu câu, giống văn bản từ nhận
-dạng giọng nói. Mỗi lần chạy câu trả lời khác đi một chút.
+Video quay thật, nói bằng micro: mỗi câu nhận dạng giọng nói xong được gửi thẳng cho Dora. Model là bản
+int8 chạy trên máy chủ 1 nhân CPU, ra chữ đầu tiên trong khoảng 80-125 ms. Nhận dạng giọng nói đôi khi
+nghe nhầm (ví dụ "Dora" thành "đôla") mà Dora vẫn hiểu ý. Mỗi lần chạy câu trả lời khác đi một chút.
 
 ## Chạy thử trong 1 phút
 
