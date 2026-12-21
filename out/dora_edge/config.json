@@ -1,0 +1,188 @@
+{
+ "arch": "minimind-flash",
+ "source": "flash_dora_voice2.pth",
+ "max_ctx": 4096,
+ "vocab_size": 8192,
+ "layer_pattern": "MAMAMAMA",
+ "states": [
+  {
+   "name": "m0_h",
+   "shape": [
+    1,
+    6,
+    128,
+    64
+   ]
+  },
+  {
+   "name": "m0_k",
+   "shape": [
+    1,
+    6,
+    64
+   ]
+  },
+  {
+   "name": "m0_x",
+   "shape": [
+    1,
+    6,
+    128
+   ]
+  },
+  {
+   "name": "m0_angle",
+   "shape": [
+    1,
+    6,
+    16
+   ]
+  },
+  {
+   "name": "a1_kv",
+   "shape": [
+    1,
+    "S",
+    160
+   ]
+  },
+  {
+   "name": "m2_h",
+   "shape": [
+    1,
+    6,
+    128,
+    64
+   ]
+  },
+  {
+   "name": "m2_k",
+   "shape": [
+    1,
+    6,
+    64
+   ]
+  },
+  {
+   "name": "m2_x",
+   "shape": [
+    1,
+    6,
+    128
+   ]
+  },
+  {
+   "name": "m2_angle",
+   "shape": [
+    1,
+    6,
+    16
+   ]
+  },
+  {
+   "name": "a3_kv",
+   "shape": [
+    1,
+    "S",
+    160
+   ]
+  },
+  {
+   "name": "m4_h",
+   "shape": [
+    1,
+    6,
+    128,
+    64
+   ]
+  },
+  {
+   "name": "m4_k",
+   "shape": [
+    1,
+    6,
+    64
+   ]
+  },
+  {
+   "name": "m4_x",
+   "shape": [
+    1,
+    6,
+    128
+   ]
+  },
+  {
+   "name": "m4_angle",
+   "shape": [
+    1,
+    6,
+    16
+   ]
+  },
+  {
+   "name": "a5_kv",
+   "shape": [
+    1,
+    "S",
+    160
+   ]
+  },
+  {
+   "name": "m6_h",
+   "shape": [
+    1,
+    6,
+    128,
+    64
+   ]
+  },
+  {
+   "name": "m6_k",
+   "shape": [
+    1,
+    6,
+    64
+   ]
+  },
+  {
+   "name": "m6_x",
+   "shape": [
+    1,
+    6,
+    128
+   ]
+  },
+  {
+   "name": "m6_angle",
+   "shape": [
+    1,
+    6,
+    16
+   ]
+  },
+  {
+   "name": "a7_kv",
+   "shape": [
+    1,
+    "S",
+    160
+   ]
+  }
+ ],
+ "bos": "<|im_start|>",
+ "eos": "<|im_end|>",
+ "eos_token_id": 2,
+ "ban_tokens": [
+  25,
+  26
+ ],
+ "chat_format": "<|im_start|>{role}\n{content}<|im_end|>\n",
+ "generation": {
+  "temperature": 0.7,
+  "top_p": 0.9,
+  "top_k": 50,
+  "repetition_penalty": 1.1,
+  "max_new_tokens": 160
+ }
+}

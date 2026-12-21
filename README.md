@@ -1,3 +1,8 @@
+> **Dora 20M (tiếng Việt):** trợ lý trò chuyện tiếng Việt 20,6M tham số, chạy trên CPU bằng ONNX.
+> Model có sẵn trong repo: `pip install onnxruntime numpy tokenizers` rồi
+> `python scripts/dora_web.py out/dora_edge --model model_int4.onnx` và mở http://localhost:7860.
+> Chi tiết: [out/dora_edge/README.md](out/dora_edge/README.md).
+
 <div align="center">
 
 ![logo](./images/logo.png)

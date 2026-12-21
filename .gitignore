@@ -1,7 +1,17 @@
 __pycache__/
 *.pyc
 .DS_Store
-out
+out/*
+# Dora 20M ready to run (python scripts/dora_web.py out/dora_edge): ONNX int4/int8 + tokenizer
+!out/dora_edge/
+out/dora_edge/*
+!out/dora_edge/README.md
+!out/dora_edge/config.json
+!out/dora_edge/tokenizer.json
+!out/dora_edge/model_int4.onnx
+!out/dora_edge/model_int4_decode.onnx
+!out/dora_edge/model_int8.onnx
+!out/dora_edge/model_int8_decode.onnx
 website/
 docs-minimind/
 minimind-3/
