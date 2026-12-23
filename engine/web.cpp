@@ -52,7 +52,7 @@ struct Model {
     std::random_device rd;
     uint64_t seed() { return (uint64_t)rd() << 32 | rd(); }
 
-    Model(const std::string& folder, std::string weights, int threads, int ctx) : tok(folder + "/tokenizer.json") {
+    Model(const std::string& folder, std::string weights, int threads, int ctx, int bits) : tok(folder + "/tokenizer.json") {
         const Json c = Json::parse(read_file(folder + "/config.json"));
         if (weights.empty()) {
             const std::string src = c.text("source");
@@ -66,7 +66,7 @@ struct Model {
         rep = g.number("repetition_penalty", 1.1); max_new = g.number("max_new_tokens", 160);
         max_ctx = std::max(max_new + 64, std::min(ctx, (int)c.number("max_ctx", 4096)));
         tok.encode("\n", newline);
-        engine = dora_load(weights.c_str(), threads, 8);
+        engine = dora_load(weights.c_str(), threads, bits);
         if (!engine) throw std::runtime_error("cannot load " + weights);
     }
     std::vector<int> turn(const char* role, const std::string& text) const {  // <|im_start|>role\ntext<|im_end|>\n
@@ -326,7 +326,7 @@ int main(int argc, char** argv) try {
     std::string folder, weights, host = "127.0.0.1", key, name = "flash-20m";
     const int hw_threads = (int)std::thread::hardware_concurrency();
     int port = 7860, threads = hw_threads > 0 ? std::min(hw_threads, 4) : 1;
-    int ctx = 1024, sessions = 64; double hot = 0; bool do_bench = false, ids = false;
+    int ctx = 1024, sessions = 64, bits = 4; double hot = 0; bool do_bench = false, ids = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto val = [&]() -> std::string { if (i + 1 >= argc) throw std::runtime_error(a + " needs a value"); return argv[++i]; };
@@ -334,13 +334,15 @@ int main(int argc, char** argv) try {
         else if (a == "--port") port = std::stoi(val()); else if (a == "--threads") threads = std::stoi(val());
         else if (a == "--max_ctx") ctx = std::stoi(val()); else if (a == "--max_sessions") sessions = std::max(1, std::stoi(val()));
         else if (a == "--hot") hot = std::stod(val()); else if (a == "--name") name = val(); else if (a == "--bench") do_bench = true;
+        else if (a == "--bits") { bits = std::stoi(val()); if (bits != 4 && bits != 8) throw std::runtime_error("--bits is 4 or 8"); }
         else if (a == "--ids") ids = true;  // tests: token ids of each line of stdin
         else if (a[0] != '-' && folder.empty()) folder = a;
         else throw std::runtime_error("unknown argument " + a);
     }
     if (folder.empty()) {
         fprintf(stderr, "usage: dora_web_native FOLDER [--weights FILE.pth] [--threads 4] [--host 127.0.0.1] [--port 7860] [--key KEY]\n"
-                        "                       [--max_ctx 1024] [--max_sessions 64] [--name flash-20m] [--hot 0] [--bench]\n");
+                        "                       [--max_ctx 1024] [--max_sessions 64] [--name flash-20m] [--hot 0] [--bits 4] [--bench]\n"
+                        "  --bits 8: every matrix in int8; 4 (default): some of them in 4 bits, faster\n");
         return 2;
     }
     if (ids) {
@@ -350,17 +352,17 @@ int main(int argc, char** argv) try {
     }
     signal(SIGPIPE, SIG_IGN);
     const auto t = Clock::now();
-    Model m(folder, weights, threads, ctx);
+    Model m(folder, weights, threads, ctx, bits);
     printf("loaded in %.0f ms\n", ms_since(t));
     { Chat c(m); c.reply("chào bạn", [](const std::string&) { return true; }); }  // warm-up
     static Turn turn(m, hot);
     if (do_bench) { bench(m, turn, 0); bench(m, turn, 300); fflush(stdout); _exit(0); }
     Server s{m, name,
-             "Flash 20,6M (Mamba-3 + MLA), int8, C++ " +
+             std::string("Flash 20,6M (Mamba-3 + MLA), ") + (bits == 4 ? "int8/int4" : "int8") +
 #if defined(__AVX2__)
-                 std::string("AVX2")
+                 ", C++ AVX2"
 #else
-                 std::string("NEON")
+                 ", C++ NEON"
 #endif
                  + ", " + std::to_string(threads) + " luồng + MTP",
              key, (size_t)sessions, turn};

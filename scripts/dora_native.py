@@ -70,18 +70,19 @@ class Session:
 
 
 class NativeDora(Dora):
-    """model: a checkpoint path (default: the folder's); spec: MTP drafting (same output distribution, faster)."""
+    """model: a checkpoint path (default: the folder's); spec: MTP drafting (same output distribution, faster);
+    bits: 8 = every matrix int8, 4 = some of them in 4 bits (faster, +0.005 nats)."""
 
-    def __init__(self, folder, model=None, threads=None, system=None, max_ctx=1024, seed=None, spec=True, **gen):
+    def __init__(self, folder, model=None, threads=None, system=None, max_ctx=1024, seed=None, spec=True, bits=4, **gen):
         self.cfg = json.load(open(os.path.join(folder, "config.json"), encoding="utf-8"))
         self.threads = threads or min(4, os.cpu_count() or 1)
         path = model or checkpoint(folder)
         if not path:
             raise FileNotFoundError(f"no checkpoint (.pth) in or next to {folder}")
-        self.engine = library().dora_load(path.encode(), self.threads, 8)
+        self.engine = library().dora_load(path.encode(), self.threads, bits)
         if not self.engine:
             raise RuntimeError(f"cannot load {path}")
-        self.model_name = f"int8, engine C++ NEON, {self.threads} threads" + (" + MTP" if spec else "")
+        self.model_name = f"{'int8/int4' if bits == 4 else 'int8'}, engine C++ NEON, {self.threads} threads" + (" + MTP" if spec else "")
         self.tok = Tokenizer.from_file(os.path.join(folder, "tokenizer.json"))
         if not hasattr(self.tok, "encode"):
             self.tok = self.tok.compile()
