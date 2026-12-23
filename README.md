@@ -35,6 +35,19 @@ python scripts/dora_runtime.py out/dora_edge --model model_int4.onnx  # chat tro
 python scripts/dora_runtime.py out/dora_edge --bench                  # đo tốc độ trên máy bạn
 ```
 
+### Bản nhanh nhất: engine C++ viết riêng
+
+Thư mục [`engine/`](engine/README.md) là engine viết từ đầu cho Dora, không cần Python, onnxruntime hay MLX. Chạy trên
+Mac Apple silicon và Linux x86_64 có AVX2. Engine đọc thẳng checkpoint `out/flash_dora_voice2.pth` (39 MB, có sẵn
+trong repo); model tự train thì chỉ đường dẫn bằng `--weights`. Mac cần Xcode command line tools, Ubuntu cần
+`g++` và `libutf8proc-dev`.
+
+```bash
+engine/build.sh
+engine/dora_web_native out/dora_edge           # http://localhost:7860
+engine/dora_web_native out/dora_edge --bench   # đo tốc độ
+```
+
 Trang web có:
 - **mic**: bấm một lần là nghe liên tục, nói xong câu thì tự gửi, tạm dừng khi Dora đang nói;
 - **Đọc to**: dùng giọng tiếng Việt của trình duyệt;
@@ -59,10 +72,20 @@ dora.reset()                                          # hội thoại mới
 | | Kết quả |
 |---|---|
 | Tham số | 20,6M |
-| Dung lượng | 16,5 MB (int4), 35 MB (int8) |
-| Tốc độ, máy chủ 1 vCPU x86, 2 GB RAM (int8, 1 luồng) | ~160 token/giây, câu đầu ~0,1 s, RAM ~180 MB |
-| Tốc độ, MacBook M1 Pro (int4, 4 luồng) | ~550–730 token/giây, RAM ~150 MB |
-| Bộ nhớ mỗi hội thoại | ~0,9 MB + ~2,5 KB mỗi token |
+| Dung lượng ONNX | 16,5 MB (int4), 35 MB (int8) |
+| Bộ nhớ mỗi hội thoại (ONNX) | ~0,9 MB + ~2,5 KB mỗi token |
+
+**Tốc độ sinh chữ** (token/giây):
+
+| Máy | Engine C++ | ONNX |
+|---|---|---|
+| MacBook M1 Pro, 4 luồng | **~7.300** | ~550–730 (int4) |
+| Máy chủ 1 vCPU x86, 1 luồng | **~516** | ~160 (int8) |
+
+Hai cột đo ở những lần khác nhau, và hai bản trên máy chủ chạy ở hai VPS khác nhau (458 MB và 2 GB RAM), nên chỉ để so
+tương đối. Engine C++ trên máy chủ ra chữ đầu tiên sau ~30 ms và dùng ~35 MB RAM; bản ONNX là ~0,1 s và ~180 MB.
+Engine lưu một phần trọng số ở 4 bit, phần còn lại int8: loss 2,138 so với 2,131 của bản float. Cách đo và lý do nhanh:
+[`engine/README.md`](engine/README.md).
 
 **Chất lượng hội thoại.** Bộ đo gồm 24 kịch bản, mỗi kịch bản 4 lượt nói kiểu STT. Giám khảo
 deepseek-flash đọc cả hai đoạn hội thoại theo hai thứ tự để triệt tiêu thiên vị vị trí
@@ -107,7 +130,7 @@ Tất cả đều đo bằng cùng bộ 24 kịch bản, so với voice2:
 | Thêm system prompt của Dora | ~48%: không hơn |
 | Chỉ nhớ 4 lượt gần nhất | 44–50%: không hơn |
 | Qwen3-0.6B tinh chỉnh LoRA (`lora-0.6b`) | 56%, nhưng chậm hơn ~14 lần (11 token/giây trên máy chủ 1 nhân) và tốn RAM gấp ~5 lần |
-| Speculative decoding bằng đầu MTP | +12% tốc độ với int4 trên máy chủ, không lợi với int8, tốn thêm 47 MB: tắt mặc định (`--spec`) |
+| Speculative decoding bằng đầu MTP trong bản ONNX (engine C++ có dùng) | +12% tốc độ với int4 trên máy chủ, không lợi với int8, tốn thêm 47 MB: tắt mặc định (`--spec`) |
 
 Code của các thử nghiệm này vẫn còn trong repo:
 - LoRA: `trainer/train_qwen_lora_mlx.py`, `scripts/export_qwen.py`, `scripts/qwen_runtime.py`;
@@ -116,6 +139,7 @@ Code của các thử nghiệm này vẫn còn trong repo:
 ## Đặt lên máy chủ
 
 - `deploy/dora-web.service`: chạy trang web bằng systemd, tự khởi động lại.
+- `deploy/dora-web-native.service`: như trên, cho engine C++.
 - `deploy/Caddyfile`: https miễn phí bằng Caddy với tên miền `sslip.io`, không cần mua domain. Có https
   thì mic mới dùng được.
 
@@ -127,6 +151,7 @@ Code của các thử nghiệm này vẫn còn trong repo:
 | Sinh dữ liệu hội thoại bằng model thầy (API tương thích OpenAI) | `scripts/distill_vi.py` |
 | Train bằng MLX (pretrain, anneal, SFT) | `trainer/train_flash_mlx.py` |
 | Chấm hội thoại nhiều lượt | `scripts/judge_chat_vi.py` |
+| Build engine C++ (không cần xuất model) | `engine/build.sh` |
 | Xuất ONNX | `scripts/export_flash.py out/<checkpoint>.pth --out out/dora_edge` |
 
 Mỗi script có `--help`. Khóa API của model thầy đặt ngoài repo, nạp qua biến môi trường.

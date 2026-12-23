@@ -12,6 +12,8 @@ out/dora_edge/*
 !out/dora_edge/model_int4_decode.onnx
 !out/dora_edge/model_int8.onnx
 !out/dora_edge/model_int8_decode.onnx
+# checkpoint the C++ engine reads (engine/dora_web_native out/dora_edge)
+!out/flash_dora_voice2.pth
 website/
 docs-minimind/
 minimind-3/
