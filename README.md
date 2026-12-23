@@ -150,6 +150,7 @@ Code của các thử nghiệm này vẫn còn trong repo:
 | Chuẩn bị dữ liệu, trộn dữ liệu pretrain/anneal | `scripts/prepare_vi_data.py` |
 | Sinh dữ liệu hội thoại bằng model thầy (API tương thích OpenAI) | `scripts/distill_vi.py` |
 | Train bằng MLX (pretrain, anneal, SFT) | `trainer/train_flash_mlx.py` |
+| Tích hợp nhiều giáo viên tiếng Việt bằng MOPD on-policy (MLX) | `trainer/train_flash_mopd_mlx.py` |
 | Chấm hội thoại nhiều lượt | `scripts/judge_chat_vi.py` |
 | Build engine C++ (không cần xuất model) | `engine/build.sh` |
 | Xuất ONNX | `scripts/export_flash.py out/<checkpoint>.pth --out out/dora_edge` |
