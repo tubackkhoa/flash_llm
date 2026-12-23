@@ -30,7 +30,6 @@ import re
 import time
 
 import numpy as np
-import onnxruntime as ort
 from tokenizers import Tokenizer
 
 SENTENCE_END = re.compile(r"[.!?…]+[\"'”)]*\s")
@@ -42,6 +41,7 @@ class Dora:
         if model is None:
             model = next(m for m in ("model_int4.onnx", "model_int8.onnx", "model.onnx")
                          if os.path.exists(os.path.join(folder, m)))
+        import onnxruntime as ort  # here: scripts/dora_native.py uses this module without it
         so = ort.SessionOptions()
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         so.intra_op_num_threads = threads or min(4, os.cpu_count() or 1)

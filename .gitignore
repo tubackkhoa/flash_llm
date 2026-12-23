@@ -18,3 +18,5 @@ minimind-3/
 dataset/vi/
 checkpoints/
 dataset/vi_*/
+engine/libdora.dylib
+engine/dora_web_native

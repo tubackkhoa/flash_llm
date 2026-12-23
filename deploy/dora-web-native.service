@@ -1,0 +1,21 @@
+[Unit]
+Description=Dora voice2 web chat (native AVX2)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dora
+ExecStart=/opt/dora/engine/dora_web_native /opt/dora/model --weights /opt/dora/flash_dora_voice2.pth --threads 1 --max_ctx 1024 --max_sessions 16 --host 0.0.0.0 --port 80 --name dora-voice2
+Restart=always
+RestartSec=2
+MemoryMax=300M
+TasksMax=32
+LimitNOFILE=4096
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
