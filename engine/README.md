@@ -8,6 +8,7 @@ engine/build.sh                                           # cần Xcode command 
 engine/dora_web_native out/dora_edge                      # web chat, http://localhost:7860, không cần Python
 engine/dora_web_native out/dora_edge --hot 10             # giữ CPU "nóng" 10 giây sau mỗi tin nhắn
 engine/dora_web_native out/dora_edge --bits 8             # mọi ma trận int8 (mặc định 4: một phần ở 4 bit, nhanh hơn)
+engine/dora_web_native out/dora_edge --batch 4            # nhiều người cùng lúc: mỗi nhân ghép tới 4 hội thoại
 engine/dora_web_native out/dora_edge --bench
 python scripts/dora_web.py out/dora_edge                  # bản Python, tự dùng engine này trên máy Mac
 ```
@@ -58,6 +59,23 @@ Loss trên 16 hàng dữ liệu chat dài 1024 token: float 2,131; `--bits 8` 2,
 
 Sau một lúc nghỉ, nhân CPU hạ xung nên câu kế tiếp chậm hơn khoảng 1,5 lần. `--hot` giữ nhân ở xung cao, đổi lại 4 nhân
 chạy liên tục trong số giây đó, nên mặc định tắt. 4 luồng là mức tốt nhất trên máy đang dùng việc khác (5, 6, 8 đều chậm hơn).
+
+## Nhiều người cùng lúc (`--batch`)
+
+Mặc định máy chủ trả lời từng câu một, dồn 4 nhân cho mỗi câu. Với `--batch 4`, mỗi nhân chạy riêng và ghép tới 4 hội
+thoại vào một lượt đọc trọng số; hội thoại vào và ra giữa hai lượt (continuous batching). Các nhân dùng chung trọng số và
+một hàng đợi. Token sinh ra giống hệt khi chạy riêng từng hội thoại trên 1 nhân.
+
+Đo qua HTTP trên M1 Pro (8 nhân nhanh), người dùng gửi liên tục, chương trình giả lập chạy trên cùng máy:
+
+| Số người | Mặc định | Chờ chữ đầu | `--batch 4` | Chờ chữ đầu |
+|---|---|---|---|---|
+| 8 | 3824 tok/s | 51 ms | **7127 tok/s** | 9 ms |
+| 32 | 4411 tok/s | 210 ms | **11942 tok/s** | 26 ms |
+| 96 | 4541 tok/s | 662 ms | **13171 tok/s** | 91 ms |
+
+Đổi lại, khi chỉ có một người thì mỗi câu chạy trên 1 nhân: khoảng 3000 thay vì 7000-8000 tok/s. `--hot` không có tác
+dụng trong chế độ này. Nhớ tăng `--max_sessions` nếu có hơn 64 người.
 
 ## Vì sao nhanh
 

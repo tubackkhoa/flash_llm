@@ -25,6 +25,9 @@
 #include <iostream>
 #include <list>
 #include <mutex>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <random>
 #include <thread>
 #include "dora.h"
@@ -50,7 +53,8 @@ struct Model {
     float temperature, top_p, rep;
     std::vector<int> ban, newline;
     std::random_device rd;
-    uint64_t seed() { return (uint64_t)rd() << 32 | rd(); }
+    uint64_t seed() { std::lock_guard<std::mutex> g(rd_mu); return (uint64_t)rd() << 32 | rd(); }
+    std::mutex rd_mu;
 
     Model(const std::string& folder, std::string weights, int threads, int ctx, int bits) : tok(folder + "/tokenizer.json") {
         const Json c = Json::parse(read_file(folder + "/config.json"));
@@ -82,7 +86,8 @@ struct Model {
 // an idle core drops its clock, and a reply is over before the clock is back up.
 class Turn {
 public:
-    Turn(Model& m, double hot_s) : hot_ms(1000 * hot_s) {
+    const bool parallel;  // batch mode: the engine sorts out who runs
+    Turn(Model& m, double hot_s, bool parallel) : parallel(parallel), hot_ms(1000 * hot_s) {
         if (hot_s > 0) std::thread([this, &m] {
             Session *blank = dora_new(m.engine, 256, 1), *s = dora_new(m.engine, 256, 1);
             const int t = m.newline[0];
@@ -95,6 +100,7 @@ public:
         }).detach();
     }
     template <class F> void use(F f) {
+        if (parallel) return f();
         waiting++;
         { std::lock_guard<std::mutex> g(mu); waiting--; f(); last = Clock::now(); used = true; }
         cv.notify_one();
@@ -210,13 +216,16 @@ struct Server {
     size_t max_sessions;
     Turn& turn;  // one reply at a time: the engine uses all its threads for it
     double rss_start = 0;
-    std::list<std::pair<std::string, std::unique_ptr<Chat>>> chats;  // most recently used first
+    struct Entry { std::mutex mu; Chat chat; explicit Entry(Model& m) : chat(m) {} };  // mu: one message at a time
+    std::mutex chats_mu;
+    std::list<std::pair<std::string, std::shared_ptr<Entry>>> chats;  // most recently used first
 
-    Chat& chat(const std::string& sid) {
-        for (auto i = chats.begin(); i != chats.end(); ++i) if (i->first == sid) { chats.splice(chats.begin(), chats, i); return *chats.front().second; }
+    std::shared_ptr<Entry> chat(const std::string& sid) {
+        std::lock_guard<std::mutex> g(chats_mu);
+        for (auto i = chats.begin(); i != chats.end(); ++i) if (i->first == sid) { chats.splice(chats.begin(), chats, i); return chats.front().second; }
         while (chats.size() >= max_sessions) chats.pop_back();
-        chats.emplace_front(sid, std::unique_ptr<Chat>(new Chat(m)));
-        return *chats.front().second;
+        chats.emplace_front(sid, std::make_shared<Entry>(m));
+        return chats.front().second;
     }
     static bool send_all(int fd, const char* p, size_t n) {
         while (n) { ssize_t k = send(fd, p, n, 0); if (k <= 0) return false; p += k; n -= k; }
@@ -229,7 +238,7 @@ struct Server {
     }
     std::string info() {
         size_t n = 0;
-        turn.use([&] { n = chats.size(); });
+        { std::lock_guard<std::mutex> g(chats_mu); n = chats.size(); }
         return "{\"models\": [{\"name\": " + Json::quote(name) + ", \"detail\": " + Json::quote(detail) + ", \"max_ctx\": " + std::to_string(m.max_ctx) +
                "}], \"default\": " + Json::quote(name) + ", \"rss_mb\": " + fmt("%.1f", rss_mb()) + ", \"rss_start_mb\": " + fmt("%.1f", rss_start) +
                ", \"sessions\": " + std::to_string(n) + "}";
@@ -247,13 +256,16 @@ struct Server {
         send_all(fd, "HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n");
         turn.use([&] {
         const double before = rss_mb();
-        Chat& c = chat(req.text("sid").substr(0, 64));
+        const auto entry = chat(req.text("sid").substr(0, 64));
+        std::lock_guard<std::mutex> g(entry->mu);
+        Chat& c = entry->chat;
         const Reply r = c.reply(text, [&](const std::string& piece) { return send_all(fd, piece); });
         const double rss = rss_mb();
+        size_t n_chats; { std::lock_guard<std::mutex> g2(chats_mu); n_chats = chats.size(); }
         send_all(fd, "\x1e{\"tokens\": " + std::to_string(r.tokens) + ", \"ms\": " + fmt("%.1f", r.ms) + ", \"first_ms\": " + fmt("%.1f", r.first_ms) +
                          ", \"tok_s\": " + fmt("%.0f", r.tokens / std::max(r.decode_ms / 1000, 1e-6)) + ", \"rss_mb\": " + fmt("%.1f", rss) +
                          ", \"rss_delta_kb\": " + fmt("%.0f", 1000 * (rss - before)) + ", \"rss_start_mb\": " + fmt("%.1f", rss_start) +
-                         ", \"session_kb\": " + fmt("%.0f", c.bytes() / 1e3) + ", \"sessions\": " + std::to_string(chats.size()) + ", \"ctx\": " +
+                         ", \"session_kb\": " + fmt("%.0f", c.bytes() / 1e3) + ", \"sessions\": " + std::to_string(n_chats) + ", \"ctx\": " +
                          std::to_string(c.pos()) + ", \"max_ctx\": " + std::to_string(m.max_ctx) + ", \"turns\": " + std::to_string(c.turns()) + "}");
         });
     }
@@ -284,7 +296,7 @@ struct Server {
         try { req = Json::parse(body.empty() ? "{}" : body); } catch (const std::exception&) { return respond(fd, "400 Bad Request", "text/plain", "invalid JSON"); }
         if (route == "/chat") return talk(fd, req);
         const std::string sid = req.text("sid").substr(0, 64);
-        turn.use([&] { chats.remove_if([&](auto& c) { return c.first == sid; }); });
+        turn.use([&] { std::lock_guard<std::mutex> g(chats_mu); chats.remove_if([&](auto& c) { return c.first == sid; }); });
         send_all(fd, "HTTP/1.0 204 No Content\r\nConnection: close\r\n\r\n");
     }
     int run(const std::string& host, int port) {
@@ -292,7 +304,7 @@ struct Server {
         setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
         sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port);
         if (inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host.c_str(), &a.sin_addr) != 1) throw std::runtime_error("bad --host " + host);
-        if (bind(ls, (sockaddr*)&a, sizeof a) || listen(ls, 64)) throw std::runtime_error("cannot listen on port " + std::to_string(port) + ": " + strerror(errno));
+        if (bind(ls, (sockaddr*)&a, sizeof a) || listen(ls, 256)) throw std::runtime_error("cannot listen on port " + std::to_string(port) + ": " + strerror(errno));
         printf("Dora web, native (%s) -> http://%s:%d/%s\n", detail.c_str(), host == "0.0.0.0" || host == "127.0.0.1" ? "localhost" : host.c_str(), port,
                key.empty() ? "" : ("?key=" + key).c_str());
         fflush(stdout);
@@ -326,15 +338,16 @@ int main(int argc, char** argv) try {
     std::string folder, weights, host = "127.0.0.1", key, name = "flash-20m";
     const int hw_threads = (int)std::thread::hardware_concurrency();
     int port = 7860, threads = hw_threads > 0 ? std::min(hw_threads, 4) : 1;
-    int ctx = 1024, sessions = 64, bits = 4; double hot = 0; bool do_bench = false, ids = false;
+    int ctx = 1024, sessions = 64, bits = 4, batch = 0; bool cores = false; double hot = 0; bool do_bench = false, ids = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto val = [&]() -> std::string { if (i + 1 >= argc) throw std::runtime_error(a + " needs a value"); return argv[++i]; };
         if (a == "--weights") weights = val(); else if (a == "--host") host = val(); else if (a == "--key") key = val();
-        else if (a == "--port") port = std::stoi(val()); else if (a == "--threads") threads = std::stoi(val());
+        else if (a == "--port") port = std::stoi(val()); else if (a == "--threads") { threads = std::stoi(val()); cores = true; }
         else if (a == "--max_ctx") ctx = std::stoi(val()); else if (a == "--max_sessions") sessions = std::max(1, std::stoi(val()));
         else if (a == "--hot") hot = std::stod(val()); else if (a == "--name") name = val(); else if (a == "--bench") do_bench = true;
         else if (a == "--bits") { bits = std::stoi(val()); if (bits != 4 && bits != 8) throw std::runtime_error("--bits is 4 or 8"); }
+        else if (a == "--batch") batch = std::stoi(val());
         else if (a == "--ids") ids = true;  // tests: token ids of each line of stdin
         else if (a[0] != '-' && folder.empty()) folder = a;
         else throw std::runtime_error("unknown argument " + a);
@@ -342,6 +355,7 @@ int main(int argc, char** argv) try {
     if (folder.empty()) {
         fprintf(stderr, "usage: dora_web_native FOLDER [--weights FILE.pth] [--threads 4] [--host 127.0.0.1] [--port 7860] [--key KEY]\n"
                         "                       [--max_ctx 1024] [--max_sessions 64] [--name flash-20m] [--hot 0] [--bits 4] [--bench]\n"
+                        "  --batch 4: many users at once: each of --threads cores (default: all fast ones) serves up to 4 replies side by side\n"
                         "  --bits 8: every matrix in int8; 4 (default): some of them in 4 bits, faster\n");
         return 2;
     }
@@ -352,10 +366,18 @@ int main(int argc, char** argv) try {
     }
     signal(SIGPIPE, SIG_IGN);
     const auto t = Clock::now();
-    Model m(folder, weights, threads, ctx, bits);
+    if (batch > 0 && !cores) {
+        threads = std::max(1, hw_threads);
+#ifdef __APPLE__
+        int p = 0; size_t len = sizeof p;
+        if (!sysctlbyname("hw.perflevel0.logicalcpu", &p, &len, nullptr, 0) && p > 0) threads = p;
+#endif
+    }
+    Model m(folder, weights, batch > 0 ? 1 : threads, ctx, bits);
+    if (batch > 0) dora_batch(m.engine, threads, batch);
     printf("loaded in %.0f ms\n", ms_since(t));
     { Chat c(m); c.reply("chào bạn", [](const std::string&) { return true; }); }  // warm-up
-    static Turn turn(m, hot);
+    static Turn turn(m, batch > 0 ? 0 : hot, batch > 0);
     if (do_bench) { bench(m, turn, 0); bench(m, turn, 300); fflush(stdout); _exit(0); }
     Server s{m, name,
              std::string("Flash 20,6M (Mamba-3 + MLA), ") + (bits == 4 ? "int8/int4" : "int8") +
@@ -364,7 +386,7 @@ int main(int argc, char** argv) try {
 #else
                  ", C++ NEON"
 #endif
-                 + ", " + std::to_string(threads) + " luồng + MTP",
+                 + ", " + std::to_string(threads) + " luồng + MTP" + (batch > 0 ? ", ghép " + std::to_string(batch) + " hội thoại mỗi luồng" : ""),
              key, (size_t)sessions, turn};
     s.rss_start = rss_mb();
     return s.run(host, port);

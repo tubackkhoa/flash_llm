@@ -17,6 +17,9 @@
 //     MTP head drafts the token after next, the pass checks it (speculative decoding, same distribution);
 //   * for the same reason the lean mode (bits = 4) stores the draft head and the MLPs of the first
 //     half of the layers in 4 bits: 3 MB less to read per pass, so more of it stays in the cores' L2 cache;
+//   * batch mode, for many conversations at once: every core works alone, on a few conversations that go through
+//     each sub-layer one after the other, so its weights are read from memory once for all of them; calls wait in one
+//     queue and join or leave between two passes (continuous batching);
 //   * sampling is part of the forward pass: each thread keeps the top-k of its slice of the logits.
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -36,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -385,6 +389,7 @@ struct Barrier {  // every thread raises its own flag: a wait is one line transf
         if (t) until(0, e);
     }
 };
+constexpr int MAX_LANES = 32;  // conversations in one pass, at most
 inline void split(int n, int t, int nt, int& a, int& b) { a = (int)((long)n * t / nt); b = (int)((long)n * (t + 1) / nt); }
 
 // ---------------------------------------------------------------- model
@@ -548,21 +553,28 @@ struct Session {
     long steps = 0, drafts = 0, accepted = 0;
 };
 
-struct Engine {
-    Model m;
-    int nt;
-    Barrier bar;
-    std::vector<std::thread> th;
-    std::mutex mu, run_mu;
-    std::condition_variable cv;
-    std::atomic<uint64_t> job{0};
-    bool quit = false;
-    struct alignas(LINE) Ctx {  // a thread's own scratch, one row per token of the pass
+struct Job {  // one call of dora_generate
+    Session* s; const int* prompt; int n_prompt, max_new; int* out; int eos; const int* ban; int n_ban; Params p; bool spec; float* all_logits;
+    int n_out = 0; bool hit_eos = false, done = false;
+    std::mutex mu; std::condition_variable cv;
+};
+
+struct alignas(LINE) Scratch {  // of a thread, within a sub-layer
+    float z[MT][1024], xi[MT][1024], y[MT][1088], aq[MT][1024];
+    float rest[MT][256], akv[MT][256];
+    QVec v[MT], he;
+    uint64_t* seen;  // penalties(): one bit per token
+};
+
+// A conversation while it is being worked on. The lanes of a pass go through every sub-layer one after the other,
+// while its weights are in the cache, and the threads meet once for all of them.
+struct Lane {
+    const Model& m; const int nt; const float* rope; Scratch* scr;
+    struct alignas(LINE) Ctx {  // a thread's own copy, one row per token of the pass
         float x[MT][1024];      // residual stream: every thread keeps all of it
-        float z[MT][1024], xi[MT][1024], y[MT][1088], aq[MT][1024];
-        float rest[MT][256], akv[MT][256];
-        QVec v[MT], he;
         float in[16][MT][512];  // the other threads' parts
+        float xw[1024];         // draft
+        int par;                // which set of parts it publishes next
     };
     Ctx* ctx;
     // What a thread shows the others at the end of a sub-layer: its part of the sum that goes into the residual
@@ -572,25 +584,31 @@ struct Engine {
     struct alignas(LINE) Part { int n[MT]; Cand best; Cand c[MT][256]; } part[16];
     float* logits[MT];
     float* dlogits;
-    float* rope;  // cos, sin of every position
     // job
+    Job* job = nullptr;
     Session* s = nullptr;
-    const int* prompt; int n_prompt;
-    int* out; int max_new, eos, n_out; bool hit_eos, spec;
+    const int* prompt; int n_prompt, fed;
+    int* out; int max_new, eos, n_out; bool hit_eos, spec, first;
     Params p; std::vector<int> ban;
     float* all_logits = nullptr;  // tests: logits after every prompt token
-    // pass (set by thread 0 while the others wait in go())
+    // pass (set while the other threads wait)
     int T, tok[MT], keep; bool want[MT], draft, stop;
     float guess;
     std::vector<int> pen[MT];
-    uint64_t* seen;  // scratch of penalties(): one bit per token
 
-    void forward(int t, uint32_t& e);
-    void drafting(int t, uint32_t& e, int& par);
-    void mamba(int t, uint32_t& e, int par, int li, int T);
-    void mla(int t, uint32_t& e, int par, int li, int T);
-    void mlp(int t, uint32_t& e, int par, const float* n2, const Mat& gate, const Mat& up, const Mat& down, int T);
-    void meet(int t, uint32_t& e, int par, int T, int normed);
+    Lane(const Model& m, int nt, const float* rope, Scratch* scr) : m(m), nt(nt), rope(rope), scr(scr) {
+        ctx = aligned<Ctx>(nt);
+        for (auto& l : logits) l = aligned<float>(m.c.V + 64);
+        dlogits = aligned<float>(DRAFT_VOCAB + 64);
+    }
+    void begin(Job* j);
+    void step(int t);  // finish the last pass, choose the tokens of the next
+    void draft1(int t); void draft2(int t); void draft3(int t); void draft_pick(int t);
+    void mamba(int t, int li); void mla(int t, int li);
+    void mlp(int t, const float* n2, const Mat& gate, const Mat& up, const Mat& down);
+    void head(int t);
+    void fetch(int t, int i);          // copy thread i's parts
+    void add(int t, int normed);       // add all parts to x
     void mrows(int t, int& r0, int& r1) const { split(m.c.H * m.c.P / R, t, nt, r0, r1); r0 *= R; r1 *= R; }  // its rows of a Mamba state
     void mheads(int t, int& h0, int& n) const { int r0, r1; mrows(t, r0, r1); h0 = r0 / m.c.P; n = r1 > r0 ? (r1 - 1) / m.c.P - h0 + 1 : 0; }
     void topk(int t, int i);
@@ -601,9 +619,40 @@ struct Engine {
     float uniform();
     int draw(const float* pr, int n, float mass, int skip);
     void embed(int token, float* o) const;
-    void penalties(int i);
-    void loop(int t, uint32_t& e);
+    void penalties(int t, int i);
     void commit(int n);
+};
+
+struct Engine {
+    Model m;
+    int nt;
+    Barrier bar;
+    std::vector<std::thread> th;
+    std::mutex mu, run_mu;
+    std::condition_variable cv, cv0;
+    std::atomic<uint64_t> job{0};
+    bool quit = false;
+    float* rope;  // cos, sin of every position
+    Scratch* scr;
+    std::vector<Lane*> lanes;
+    std::thread server;            // batch mode: runs thread 0's part; the callers only wait
+    std::deque<Job*> queue;        // guarded by mu
+    std::atomic<int> queued{0}, active{0};  // jobs waiting, jobs in lanes
+    Engine* hub = this;            // engines that share the work take it from the queue of one of them
+    std::vector<Engine*> team;     // the hub's
+    int workers = 1;
+    Lane* act[MAX_LANES]; int n_act = 0; bool stop;  // the lanes of this pass
+
+    void forward(int t, uint32_t& e);
+    void meet(int t, uint32_t& e, int normed);
+    void schedule();
+    void loop(int t, uint32_t& e);
+    void run() {  // as thread 0, until no job is left
+        { std::lock_guard<std::mutex> lk(mu); job++; }
+        cv.notify_all();
+        uint32_t e = bar.f[0].v.load();
+        loop(0, e);
+    }
 };
 
 namespace {
@@ -695,23 +744,14 @@ inline void ssm_rows(float* hb, float* px, int a, int b, int N, int jf, int cntf
 
 }  // namespace
 
-// End of a sub-layer: wait for the other threads and add all parts to x. A part is fetched as soon as its thread is
-// done, while the slower ones are still at work; the sum runs in the same order everywhere, so the copies of x stay
-// identical.
-void Engine::meet(int t, uint32_t& e, int par, int T, int normed) {
-    Ctx& c = ctx[t];
-    const int d = m.c.d;
-    const uint32_t ep = ++e;
-    bar.f[t].v.store(ep, std::memory_order_release);
-    bool have[16] = {false};
-    for (int left = nt - 1, spins = 0; left;) {
-        for (int i = 0; i < nt; i++) {
-            if (i == t || have[i] || !bar.up(i, ep)) continue;
-            for (int j = 0; j < T; j++) memcpy(c.in[i][j], pub[par][i].part[j], d * 4);
-            have[i] = true; left--;
-        }
-        if (left && ++spins > 20000) { sched_yield(); spins = 0; }
-    }
+void Lane::fetch(int t, int i) {
+    Ctx& X = ctx[t];
+    for (int j = 0; j < T; j++) memcpy(X.in[i][j], pub[X.par][i].part[j], m.c.d * 4);
+}
+
+void Lane::add(int t, int normed) {  // the sum runs in the same order everywhere, so the copies of x stay identical
+    Ctx& X = ctx[t];
+    const int d = m.c.d, par = X.par;
     for (int j = 0; j < T; j++) {
         float mul = 1;
         if (normed) {  // RMSNorm before the projection: the sum of squares comes in parts too
@@ -719,23 +759,41 @@ void Engine::meet(int t, uint32_t& e, int par, int T, int normed) {
             for (int i = 0; i < nt; i++) sum += pub[par][i].sum[j];
             mul = 1 / sqrtf(sum / normed + 1e-6f);
         }
-        float* x = c.x[j];
+        float* x = X.x[j];
         const float* src[16];
-        for (int i = 0; i < nt; i++) src[i] = i == t ? pub[par][t].part[j] : c.in[i][j];
+        for (int i = 0; i < nt; i++) src[i] = i == t ? pub[par][t].part[j] : X.in[i][j];
         for (int i = 0; i < d; i += 4) {
             float32x4_t a = vld1q_f32(src[0] + i);
             for (int k = 1; k < nt; k++) a = vaddq_f32(a, vld1q_f32(src[k] + i));
             vst1q_f32(x + i, vfmaq_n_f32(vld1q_f32(x + i), a, mul));
         }
     }
+    X.par ^= 1;
 }
 
-void Engine::mlp(int t, uint32_t& e, int par, const float* n2, const Mat& gate, const Mat& up, const Mat& down, int T) {
-    Ctx& c = ctx[t];
+// End of a sub-layer: wait for the other threads and add all parts to x. A part is fetched as soon as its thread is
+// done, while the slower ones are still at work.
+void Engine::meet(int t, uint32_t& e, int normed) {
+    const uint32_t ep = ++e;
+    bar.f[t].v.store(ep, std::memory_order_release);
+    bool have[16] = {false};
+    for (int left = nt - 1, spins = 0; left;) {
+        for (int i = 0; i < nt; i++) {
+            if (i == t || have[i] || !bar.up(i, ep)) continue;
+            for (int k = 0; k < n_act; k++) act[k]->fetch(t, i);
+            have[i] = true; left--;
+        }
+        if (left && ++spins > 20000) { sched_yield(); spins = 0; }
+    }
+    for (int k = 0; k < n_act; k++) act[k]->add(t, normed);
+}
+
+void Lane::mlp(int t, const float* n2, const Mat& gate, const Mat& up, const Mat& down) {
+    Scratch& c = scr[t]; const Ctx& X = ctx[t]; const int par = X.par;
     const bool i8 = m.c.bits == 8;
     alignas(LINE) float g[MT][1024], u[MT][1024];
     float *gp[MT] = {g[0], g[1]}, *upp[MT] = {u[0], u[1]}, *pp[MT] = {pub[par][t].part[0], pub[par][t].part[1]};
-    for (int k = 0; k < T; k++) rms_quant(c.v[k], c.x[k], n2, m.c.d, 1e-6f, i8);
+    for (int k = 0; k < T; k++) rms_quant(c.v[k], X.x[k], n2, m.c.d, 1e-6f, i8);
     int a, b; split(gate.panels, t, nt, a, b);
     matvec(gate, t, T, c.v, nullptr, a, b, gp);
     matvec(up, t, T, c.v, nullptr, a, b, upp);
@@ -750,17 +808,15 @@ void Engine::mlp(int t, uint32_t& e, int par, const float* n2, const Mat& gate, 
     }
     matvec(down, t, T, c.v, nullptr, 0, down.panels, pp);
     MARK(8)
-    meet(t, e, par, T, 0);
-    MARK(11)
 }
 
-void Engine::mamba(int t, uint32_t& e, int par, int li, int T) {
-    Ctx& c = ctx[t];
+void Lane::mamba(int t, int li) {
+    Scratch& c = scr[t]; const Ctx& X = ctx[t]; const int par = X.par;
     const Layer& l = m.layers[li];
     const Mamba& w = l.m;
-    const int H = m.c.H, P = m.c.P, N = m.c.N, na = m.c.na, di = H * P;
+    const int H = m.c.H, P = m.c.P, N = m.c.N, na = m.c.na;
     const bool i8 = m.c.bits == 8;
-    for (int k = 0; k < T; k++) rms_quant(c.v[k], c.x[k], l.n1, m.c.d, 1e-6f, i8);
+    for (int k = 0; k < T; k++) rms_quant(c.v[k], X.x[k], l.n1, m.c.d, 1e-6f, i8);
     float *zp[MT] = {c.z[0], c.z[1]}, *xip[MT] = {c.xi[0], c.xi[1]}, *rp[MT] = {c.rest[0], c.rest[1]};
     float* pp[MT] = {pub[par][t].part[0], pub[par][t].part[1]};
     int r0, r1; mrows(t, r0, r1);
@@ -856,8 +912,6 @@ void Engine::mamba(int t, uint32_t& e, int par, int li, int T) {
     }
     matvec(w.out[t], t, T, c.v, nullptr, 0, w.out[t].panels, pp);
     MARK(4)
-    meet(t, e, par, T, di);
-    MARK(11)
 }
 
 namespace {
@@ -964,15 +1018,15 @@ inline void mix_block_x86(const Half* block, int Dc, const float* w, float* ctx)
 
 }  // namespace
 
-void Engine::mla(int t, uint32_t& e, int par, int li, int T) {
-    Ctx& c = ctx[t];
+void Lane::mla(int t, int li) {
+    Scratch& c = scr[t]; const Ctx& X = ctx[t]; const int par = X.par;
     QVec* v = c.v;
     const Layer& l = m.layers[li];
     const Mla& w = l.a;
     const int Hn = m.c.mh, Dn = m.c.Dn, Dr = m.c.Dr, Dv = m.c.Dv, Dc = m.c.Dc, D = Dc + Dr, hr = Dr / 2;
     const bool i8 = m.c.bits == 8;
     const float scale = 1 / sqrtf((float)(Dn + Dr));
-    for (int j = 0; j < T; j++) rms_quant(v[j], c.x[j], l.n1, m.c.d, 1e-6f, i8);
+    for (int j = 0; j < T; j++) rms_quant(v[j], X.x[j], l.n1, m.c.d, 1e-6f, i8);
     float *aqp[MT] = {c.aq[0], c.aq[1]}, *akp[MT] = {c.akv[0], c.akv[1]}, *pp[MT] = {pub[par][t].part[0], pub[par][t].part[1]};
     int h0, h1; split(Hn, t, nt, h0, h1);  // its heads
     const int pq = (Dn + Dr) / R, pos0 = s->pos, full = pos0 / KVB, nb = (pos0 + T + KVB - 1) / KVB;
@@ -1096,11 +1150,9 @@ void Engine::mla(int t, uint32_t& e, int par, int li, int T) {
     for (int j = 0; j < T; j++) quantize(v[j], c.y[j] + h0 * Dv, (h1 - h0) * Dv, mxj[j], i8);
     matvec(w.o[t], t, T, v, nullptr, 0, w.o[t].panels, pp);
     MARK(7)
-    meet(t, e, par, T, 0);
-    MARK(11)
 }
 
-void Engine::topk(int t, int j) {  // logits of position j, rows of this thread: ban, penalty, K best above the guess
+void Lane::topk(int t, int j) {  // logits of position j, rows of this thread: ban, penalty, K best above the guess
     int a, b; split(m.head.panels, t, nt, a, b);
     a *= R; b = std::min(b * R, m.c.V);
     float* lg = logits[j];
@@ -1109,7 +1161,7 @@ void Engine::topk(int t, int j) {  // logits of position j, rows of this thread:
     part[t].n[j] = scan(logits[j], a, b, guess, part[t].c[j]);
 }
 
-int Engine::scan(const float* lg, int a, int b, float guess, Cand* c) const {
+int Lane::scan(const float* lg, int a, int b, float guess, Cand* c) const {
     const int K = this->K();
     int n = 0;
     float thr = guess;
@@ -1129,7 +1181,7 @@ int Engine::scan(const float* lg, int a, int b, float guess, Cand* c) const {
     return n;
 }
 
-void Engine::merge(int i) {  // the threads' candidates for position i -> s->cand
+void Lane::merge(int i) {  // the threads' candidates for position i -> s->cand
     auto& c = s->cand;
     c.clear();
     for (int t = 0; t < nt; t++) c.insert(c.end(), part[t].c[i], part[t].c[i] + part[t].n[i]);
@@ -1144,7 +1196,7 @@ void Engine::merge(int i) {  // the threads' candidates for position i -> s->can
     s->kth = c.back().l;
 }
 
-int Engine::nucleus(float* pr, float& mass) const {  // smallest set of candidates with mass >= top_p
+int Lane::nucleus(float* pr, float& mass) const {  // smallest set of candidates with mass >= top_p
     const auto& c = s->cand;
     if (p.temperature <= 0) { pr[0] = mass = 1; return 1; }
     const int n = (int)c.size();
@@ -1155,12 +1207,12 @@ int Engine::nucleus(float* pr, float& mass) const {  // smallest set of candidat
     while (keep < n) { mass += pr[keep++]; if (mass >= p.top_p * tot) break; }
     return keep;
 }
-float Engine::uniform() {
+float Lane::uniform() {
     s->rng += 0x9E3779B97F4A7C15ull;
     uint64_t r = s->rng; r = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ull; r = (r ^ (r >> 27)) * 0x94D049BB133111EBull; r ^= r >> 31;
     return (float)((r >> 40) * (1.0 / (1 << 24)));
 }
-int Engine::draw(const float* pr, int n, float mass, int skip) {  // skip: index left out (a rejected draft)
+int Lane::draw(const float* pr, int n, float mass, int skip) {  // skip: index left out (a rejected draft)
     if (skip >= 0) mass -= pr[skip];
     float u = uniform() * mass;
     int last = -1;
@@ -1168,7 +1220,7 @@ int Engine::draw(const float* pr, int n, float mass, int skip) {  // skip: index
     return s->cand[last].id;
 }
 
-void Engine::embed(int token, float* o) const {
+void Lane::embed(int token, float* o) const {
     const int d = m.c.d;
     const uint8_t* rec = m.head.at[0] + (size_t)(token / R) * m.head.rec;
     if (m.head.bits == 8) {
@@ -1181,7 +1233,8 @@ void Engine::embed(int token, float* o) const {
     }
 }
 
-void Engine::penalties(int i) {  // distinct tokens among the last 64 up to position i of this pass
+void Lane::penalties(int t, int i) {
+    uint64_t* seen = scr[t].seen;  // distinct tokens among the last 64 up to position i of this pass
     auto& q = pen[i];
     q.clear();
     const int n = (int)s->recent.size() + i + 1;
@@ -1195,33 +1248,39 @@ void Engine::penalties(int i) {  // distinct tokens among the last 64 up to posi
     for (int id : q) seen[id >> 6] = 0;
 }
 
-void Engine::drafting(int t, uint32_t& e, int& par) {  // MTP: hidden state + embedding of tok[0] -> guess of tok[1]
-    Ctx& c = ctx[t];
+void Lane::draft1(int t) {  // MTP: hidden state + embedding of tok[0] -> guess of tok[1]
+    Scratch& c = scr[t]; Ctx& X = ctx[t];
     const int d = m.c.d;
     const bool i8 = m.c.bits == 8;
-    alignas(LINE) float u[2048], xw[1024], g[1024], up[1024];
+    alignas(LINE) float u[2048];
     // [norm(h), norm(embedding)]: h is the last row this thread kept of the previous pass (the session's copy in a new call)
-    const float* hid = keep ? c.x[keep - 1] : s->hidden;
+    const float* hid = keep ? X.x[keep - 1] : s->hidden;
     float sq = 0;
     for (int i = 0; i < d; i++) sq += hid[i] * hid[i];
     sq = 1 / sqrtf(sq / d + 1e-6f);
     for (int i = 0; i < d; i++) u[i] = hid[i] * sq * m.mtp.nh[i];
-    embed(tok[0], c.x[0]);
+    embed(tok[0], X.x[0]);
     sq = 0;
-    for (int i = 0; i < d; i++) sq += c.x[0][i] * c.x[0][i];
+    for (int i = 0; i < d; i++) sq += X.x[0][i] * X.x[0][i];
     sq = 1 / sqrtf(sq / d + 1e-6f);
-    for (int i = 0; i < d; i++) u[d + i] = c.x[0][i] * sq * m.mtp.ne[i];
+    for (int i = 0; i < d; i++) u[d + i] = X.x[0][i] * sq * m.mtp.ne[i];
     quantize(c.he, u, 2 * d, maxabs(u, 2 * d), i8);
     int a, b; split(m.mtp.proj.panels, t, nt, a, b);
     float* xp = xd;
     matvec(m.mtp.proj, t, 1, &c.he, nullptr, a, b, &xp);
     MARK(1)
-    bar.wait(t, e);
-    MARK(11)
+}
+void Lane::draft2(int t) {
+    Scratch& c = scr[t]; Ctx& X = ctx[t];
+    const int d = m.c.d;
+    const bool i8 = m.c.bits == 8;
+    alignas(LINE) float g[1024], up[1024];
+    float* xw = X.xw;
+    int a, b;
     memcpy(xw, xd, d * 4);
     rms_quant(c.v[0], xw, m.mtp.n2, d, 1e-6f, i8);
     split(m.mtp.gate.panels, t, nt, a, b);
-    float *gp = g, *upp = up, *pp = pub[par][t].part[0];
+    float *gp = g, *upp = up, *pp = pub[X.par][t].part[0];
     matvec(m.mtp.gate, t, 1, c.v, nullptr, a, b, &gp);
     matvec(m.mtp.up, t, 1, c.v, nullptr, a, b, &upp);
     float32x4_t mx = vdupq_n_f32(0);
@@ -1233,14 +1292,19 @@ void Engine::drafting(int t, uint32_t& e, int& par) {  // MTP: hidden state + em
     quantize(c.v[0], g + a * R, (b - a) * R, vmaxvq_f32(mx), i8);
     matvec(m.mtp.down[t], t, 1, c.v, nullptr, 0, m.mtp.down[t].panels, &pp);
     MARK(1)
-    bar.wait(t, e);
-    MARK(11)
+}
+void Lane::draft3(int t) {
+    Scratch& c = scr[t]; Ctx& X = ctx[t];
+    const int d = m.c.d, par = X.par;
+    const bool i8 = m.c.bits == 8;
+    float* xw = X.xw;
+    int a, b;
     for (int i = 0; i < d; i += 4) {
         float32x4_t s4 = vld1q_f32(pub[par][0].part[0] + i);
         for (int k = 1; k < nt; k++) s4 = vaddq_f32(s4, vld1q_f32(pub[par][k].part[0] + i));
         vst1q_f32(xw + i, vaddq_f32(vld1q_f32(xw + i), s4));
     }
-    par ^= 1;
+    X.par ^= 1;
     rms_quant(c.v[0], xw, m.mtp.norm, d, 1e-6f, i8);
     split(std::min(m.head.panels, DRAFT_VOCAB / R), t, nt, a, b);
     matvec(m.head, t, 1, c.v, nullptr, a, b, &dlogits);
@@ -1257,51 +1321,66 @@ void Engine::drafting(int t, uint32_t& e, int& par) {  // MTP: hidden state + em
     }
     part[t].best = best;
     MARK(1)
-    bar.gather(t, e);
-    if (t == 0) {
-        for (int i = 1; i < nt; i++) if (part[i].best.l > best.l) best = part[i].best;
-        tok[1] = best.id;
-        penalties(1);
-    }
-    bar.go(t, e);
-    MARK(11)
-    embed(tok[1], c.x[1]);
+}
+void Lane::draft_pick(int t) {
+    Cand best = part[0].best;
+    for (int i = 1; i < nt; i++) if (part[i].best.l > best.l) best = part[i].best;
+    tok[1] = best.id;
+    penalties(t, 1);
+}
+
+void Lane::head(int t) {
+    if (!want[T - 1] && !want[0]) return;
+    Scratch& c = scr[t]; const Ctx& X = ctx[t];
+    const int j0 = want[0] ? 0 : T - 1, n = T - j0;
+    for (int j = j0; j < T; j++) rms_quant(c.v[j], X.x[j], m.norm, m.c.d, 1e-6f, m.c.bits == 8);
+    int a, b; split(m.head.panels, t, nt, a, b);
+    matvec(m.head, t, n, c.v + j0, nullptr, a, b, logits + j0);
+    MARK(9)
+    if (!all_logits) for (int j = j0; j < T; j++) topk(t, j);
+    MARK(10)
 }
 
 void Engine::forward(int t, uint32_t& e) {
-    Ctx& c = ctx[t];
-    const int T = this->T;
-    const bool any = want[T - 1] || want[0], first = want[0];
-    int par = 0;  // which set of parts the next sub-layer publishes
+    const int n = n_act;
 #ifdef DORA_PROF
     if (!prof_[t].last) prof_[t].last = mach_absolute_time();
 #endif
     MARK(0)
-    if (draft) drafting(t, e, par);
-    else for (int j = 0; j < T; j++) embed(tok[j], c.x[j]);
+    bool any = false;
+    for (int k = 0; k < n; k++) { act[k]->ctx[t].par = 0; any |= act[k]->draft; }
+    if (any) {
+        for (int k = 0; k < n; k++) if (act[k]->draft) act[k]->draft1(t);
+        bar.wait(t, e);
+        for (int k = 0; k < n; k++) if (act[k]->draft) act[k]->draft2(t);
+        bar.wait(t, e);
+        for (int k = 0; k < n; k++) if (act[k]->draft) act[k]->draft3(t);
+        if (n == 1) { bar.gather(t, e); if (t == 0) act[0]->draft_pick(0); bar.go(t, e); }
+        else {
+            bar.wait(t, e);
+            for (int k = t; k < n; k += nt) if (act[k]->draft) act[k]->draft_pick(t);
+            bar.wait(t, e);
+        }
+        MARK(11)
+    }
+    for (int k = 0; k < n; k++) { Lane& l = *act[k]; for (int j = l.draft ? 1 : 0; j < l.T; j++) l.embed(l.tok[j], l.ctx[t].x[j]); }
     MARK(1)
     for (int i = 0; i < (int)m.layers.size(); i++) {
         const Layer& l = m.layers[i];
-        if (l.mamba) mamba(t, e, par, i, T); else mla(t, e, par, i, T);
-        mlp(t, e, par ^ 1, l.n2, l.gate, l.up, l.down[t], T);
+        for (int k = 0; k < n; k++) if (l.mamba) act[k]->mamba(t, i); else act[k]->mla(t, i);
+        meet(t, e, l.mamba ? m.c.H * m.c.P : 0);
+        MARK(11)
+        for (int k = 0; k < n; k++) act[k]->mlp(t, l.n2, l.gate, l.up, l.down[t]);
+        meet(t, e, 0);
+        MARK(11)
     }
-    if (any) {
-        const int j0 = first ? 0 : T - 1, n = T - j0;
-        for (int j = j0; j < T; j++) rms_quant(c.v[j], c.x[j], m.norm, m.c.d, 1e-6f, m.c.bits == 8);
-        int a, b; split(m.head.panels, t, nt, a, b);
-        matvec(m.head, t, n, c.v + j0, nullptr, a, b, logits + j0);
-        MARK(9)
-        if (!all_logits) for (int j = j0; j < T; j++) topk(t, j);
-        MARK(10)
-    }
-    bar.gather(t, e);
-    MARK(11)
+    for (int k = 0; k < n; k++) act[k]->head(t);
 #ifdef DORA_PROF
     if (t == 0) prof_passes++;
 #endif
 }
 
-void Engine::commit(int n) {  // keep the state after the first n tokens of the pass
+void Lane::commit(int n) {  // keep the state after the first n tokens of the pass
     s->folded = T == 2 && (s->pos + 1) % FOLD == 0 ? s->pos + 1 : -1;
     s->sel = n - 1;
     s->pos += n; keep = n;
@@ -1310,60 +1389,108 @@ void Engine::commit(int n) {  // keep the state after the first n tokens of the 
     memcpy(s->hidden, ctx[0].x[n - 1], m.c.d * 4);
 }
 
-void Engine::loop(int t, uint32_t& e) {
-    int fed = 0;
-    bool first = true;
-    for (;;) {
-        if (t == 0) {  // the others wait in go()
-            stop = false;
-            // 1. finish the previous pass
-            if (!first && draft) {
-                s->steps++; s->drafts++;
-                merge(0);
-                float pr[128], mass, pd = 0;
-                const int n = nucleus(pr, mass);
-                int at = -1;
-                for (int i = 0; i < n; i++) if (s->cand[i].id == tok[1]) { at = i; pd = pr[i] / mass; }
-                if (at >= 0 && (n == 1 || uniform() < pd)) {  // accepted with the model's own probability of the draft
-                    s->accepted++;
-                    if (tok[1] == eos) { commit(1); hit_eos = true; stop = true; }
-                    else { commit(2); out[n_out++] = tok[1]; merge(1); }
-                } else {
-                    s->forced = draw(pr, n, mass, at);
-                    commit(1);
-                }
-            } else if (!first) {
-                s->steps++;
-                if (all_logits) for (int i = 0; i < T; i++) memcpy(all_logits + (size_t)(fed - T + i) * m.c.V, logits[i], m.c.V * 4);
-                else if (want[T - 1]) merge(T - 1);
-                commit(T);
-            } else keep = 0;
-            first = false;
-            // 2. choose the tokens of the next one
-            draft = false; T = 1;
-            if (stop) {}
-            else if (fed < n_prompt) {
-                T = std::min({MT, n_prompt - fed, s->cap - s->pos});
-                for (int i = 0; i < T; i++) { tok[i] = prompt[fed + i]; want[i] = all_logits || fed + i == n_prompt - 1; }
-                if (T <= 0) { T = 1; stop = true; }
-                fed += T;
-                s->forced = -1;
-            } else if (n_out >= max_new || s->pos >= s->cap || (s->cand.empty() && s->forced < 0)) stop = true;
-            else {
-                if (s->forced >= 0) { tok[0] = s->forced; s->forced = -1; }
-                else { float pr[128], mass; const int n = nucleus(pr, mass); tok[0] = n == 1 ? s->cand[0].id : draw(pr, n, mass, -1); }
-                if (tok[0] == eos) { hit_eos = true; stop = true; }
-                else {
-                    out[n_out++] = tok[0];
-                    want[0] = want[1] = true;
-                    if (spec && n_out < max_new && s->pos + 2 <= s->cap) { draft = true; T = 2; }
-                }
+void Lane::begin(Job* j) {
+    job = j; s = j->s; prompt = j->prompt; n_prompt = j->n_prompt; max_new = j->max_new; out = j->out; eos = j->eos;
+    ban.assign(j->ban, j->ban + j->n_ban); p = j->p; spec = j->spec; all_logits = j->all_logits;
+    hit_eos = false; n_out = fed = keep = 0; first = true;
+    if (n_prompt > 0) s->recent.clear();  // the repetition penalty looks at this turn only
+}
+
+void Lane::step(int t) {
+    stop = false;
+    // 1. finish the previous pass
+    if (!first && draft) {
+        s->steps++; s->drafts++;
+        merge(0);
+        float pr[128], mass, pd = 0;
+        const int n = nucleus(pr, mass);
+        int at = -1;
+        for (int i = 0; i < n; i++) if (s->cand[i].id == tok[1]) { at = i; pd = pr[i] / mass; }
+        if (at >= 0 && (n == 1 || uniform() < pd)) {  // accepted with the model's own probability of the draft
+            s->accepted++;
+            if (tok[1] == eos) { commit(1); hit_eos = true; stop = true; }
+            else { commit(2); out[n_out++] = tok[1]; merge(1); }
+        } else {
+            s->forced = draw(pr, n, mass, at);
+            commit(1);
+        }
+    } else if (!first) {
+        s->steps++;
+        if (all_logits) for (int i = 0; i < T; i++) memcpy(all_logits + (size_t)(fed - T + i) * m.c.V, logits[i], m.c.V * 4);
+        else if (want[T - 1]) merge(T - 1);
+        commit(T);
+    } else keep = 0;
+    first = false;
+    // 2. choose the tokens of the next one
+    draft = false; T = 1;
+    if (stop) {}
+    else if (fed < n_prompt) {
+        T = std::min({MT, n_prompt - fed, s->cap - s->pos});
+        for (int i = 0; i < T; i++) { tok[i] = prompt[fed + i]; want[i] = all_logits || fed + i == n_prompt - 1; }
+        if (T <= 0) { T = 1; stop = true; }
+        fed += T;
+        s->forced = -1;
+    } else if (n_out >= max_new || s->pos >= s->cap || (s->cand.empty() && s->forced < 0)) stop = true;
+    else {
+        if (s->forced >= 0) { tok[0] = s->forced; s->forced = -1; }
+        else { float pr[128], mass; const int n = nucleus(pr, mass); tok[0] = n == 1 ? s->cand[0].id : draw(pr, n, mass, -1); }
+        if (tok[0] == eos) { hit_eos = true; stop = true; }
+        else {
+            out[n_out++] = tok[0];
+            want[0] = want[1] = true;
+            if (spec && n_out < max_new && s->pos + 2 <= s->cap) { draft = true; T = 2; }
+        }
+    }
+    if (!stop) {
+        guess = s->kth - 1.5f;
+        for (int i = 0; i < T; i++) if (want[i] && (i == 0 || !draft)) penalties(t, i);
+    }
+    if (stop) {  // hand the result over
+        Job* j = job;
+        job = nullptr;
+        std::lock_guard<std::mutex> lk(j->mu);
+        j->n_out = n_out; j->hit_eos = hit_eos; j->done = true;
+        j->cv.notify_one();
+    }
+}
+
+void Engine::schedule() {  // thread 0, between two passes: waiting jobs take the free lanes
+    Engine& h = *hub;
+    int n = 0;
+    for (Lane* l : lanes) n += l->job != nullptr;
+    if (n < n_act) h.active -= n_act - n;
+    n_act = 0;
+    for (Lane* l : lanes) {
+        // no more than its share: another engine may be idle
+        while (!l->job && h.queued.load(std::memory_order_acquire) > 0 && (h.workers == 1 || n * h.workers < h.active + h.queued)) {
+            Job* j;
+            {
+                std::lock_guard<std::mutex> lk(h.mu);
+                if (h.queue.empty()) break;
+                j = h.queue.front(); h.queue.pop_front(); h.queued--; h.active++;
             }
-            if (!stop) {
-                guess = s->kth - 1.5f;
-                for (int i = 0; i < T; i++) if (want[i] && (i == 0 || !draft)) penalties(i);
+            l->begin(j);
+            l->step(0);
+            if (l->job) n++; else h.active--;
+        }
+        if (l->job) act[n_act++] = l;
+    }
+    stop = !n_act;
+}
+
+void Engine::loop(int t, uint32_t& e) {
+    for (bool first = true;; first = false) {
+        if (!first) {
+            if (n_act > 1) {  // several lanes: every thread looks after some
+                bar.wait(t, e);
+                for (int k = t; k < n_act; k += nt) act[k]->step(t);
+                bar.gather(t, e);
+            } else {
+                bar.gather(t, e);
+                if (t == 0) act[0]->step(0);
             }
         }
+        if (t == 0) schedule();
         bar.go(t, e);
         if (stop) { bar.wait(t, e); return; }  // nobody leaves before everybody has read `stop`
         forward(t, e);
@@ -1468,26 +1595,61 @@ Engine* dora_load(const char* path, int threads, int bits) try {
         l.down = r.slices(p + "mlp.down_proj.weight", c.d, c.I, cut(c.I / R, R), four);
         E->m.layers.push_back(l);
     }
-    for (auto& l : E->logits) l = aligned<float>(c.V + 64);
-    E->dlogits = aligned<float>(DRAFT_VOCAB + 64);
     E->rope = aligned<float>((size_t)4096 * c.Dr);
     for (int i = 0; i < c.Dr / 2; i++) {
         const double f = pow(c.theta, -2.0 * i / c.Dr);
         for (int pos = 0; pos < 4096; pos++) { E->rope[(size_t)pos * c.Dr + i] = (float)cos(pos * f); E->rope[(size_t)pos * c.Dr + c.Dr / 2 + i] = (float)sin(pos * f); }
     }
-    E->ctx = aligned<Engine::Ctx>(E->nt);
-    E->seen = aligned<uint64_t>(c.V / 64 + 1);
+    E->scr = aligned<Scratch>(E->nt);
+    for (int t = 0; t < E->nt; t++) E->scr[t].seen = aligned<uint64_t>(c.V / 64 + 1);
+    E->lanes.push_back(new (aligned<Lane>(1)) Lane(E->m, E->nt, E->rope, E->scr));
     start_threads(E);
     return E;
 } catch (const std::exception& e) {
     fprintf(stderr, "dora: %s\n", e.what());
     return nullptr;
 }
+static Engine* dora_share(const Engine* o) {
+    Engine* E = new (aligned<Engine>(1)) Engine;
+    E->m = o->m; E->nt = E->bar.n = o->nt; E->rope = o->rope;
+    E->scr = aligned<Scratch>(E->nt);
+    for (int t = 0; t < E->nt; t++) E->scr[t].seen = aligned<uint64_t>(E->m.c.V / 64 + 1);
+    E->lanes.push_back(new (aligned<Lane>(1)) Lane(E->m, E->nt, E->rope, E->scr));
+    start_threads(E);
+    return E;
+}
 void dora_unload(Engine* E) {  // the weights are kept until the process ends
     { std::lock_guard<std::mutex> lk(E->mu); E->quit = true; }
-    E->cv.notify_all();
+    E->cv.notify_all(); E->cv0.notify_all();
+    if (E->server.joinable()) E->server.join();
+    for (Engine* w : E->team) { w->server.join(); { std::lock_guard<std::mutex> lk(w->mu); w->quit = true; } w->cv.notify_all(); for (auto& t : w->th) t.join(); }
+    E->team.clear();
     for (auto& t : E->th) t.join();
     E->th.clear();
+}
+static void serve(Engine* E, int lanes) {
+    while ((int)E->lanes.size() < lanes) E->lanes.push_back(new (aligned<Lane>(1)) Lane(E->m, E->nt, E->rope, E->scr));
+    E->server = std::thread([E] {
+        worker_qos();
+        Engine& h = *E->hub;
+        for (;;) {
+            for (int i = 0; i < 200000 && !h.queued.load(std::memory_order_acquire); i++) {}
+            {
+                std::unique_lock<std::mutex> lk(h.mu);
+                h.cv0.wait(lk, [&] { return h.quit || h.queued.load() > 0; });
+                if (h.quit) return;
+            }
+            E->run();
+        }
+    });
+}
+void dora_batch(Engine* E, int workers, int lanes) {
+    if (E->server.joinable()) return;
+    lanes = std::max(1, std::min(lanes, MAX_LANES));
+    E->workers = std::max(1, workers);
+    for (int i = 1; i < E->workers; i++) { Engine* w = dora_share(E); w->hub = E; E->team.push_back(w); }
+    serve(E, lanes);
+    for (Engine* w : E->team) serve(w, lanes);
 }
 static size_t kv_len(const Cfg& c, int tokens) { return (size_t)((tokens + KVB - 1) / KVB) * KVB * (c.Dc + c.Dr); }
 void dora_copy(Engine* E, Session* d, const Session* s) {  // same cap
@@ -1496,7 +1658,7 @@ void dora_copy(Engine* E, Session* d, const Session* s) {  // same cap
     for (int i = 0; i < c.L; i++) {
         if (E->m.layers[i].mamba) {
             memcpy(d->h[i], s->h[i], di * c.N * 4); memcpy(d->px[i], s->px[i], di * PEND * 4);
-            for (int t = 0; t < E->nt; t++) { int h0, n; E->mheads(t, h0, n); memcpy((void*)d->mh[i][t], s->mh[i][t], n * sizeof(MHead)); }
+            for (int t = 0; t < E->nt; t++) { int h0, n; E->lanes[0]->mheads(t, h0, n); memcpy((void*)d->mh[i][t], s->mh[i][t], n * sizeof(MHead)); }
         } else {
             memcpy(d->kv[i], s->kv[i], kv_len(c, s->pos + 1) * sizeof(Half));
             for (int t = 1; t < E->nt; t++) memcpy(d->kvp[i][t], s->kvp[i][t], own);
@@ -1515,7 +1677,7 @@ Session* dora_new(Engine* E, int cap, uint64_t seed) {
         if (E->m.layers[i].mamba) {
             s->h[i] = aligned<float>((size_t)c.H * c.P * c.N); s->px[i] = aligned<float>((size_t)c.H * c.P * PEND);
             for (int t = 0; t < E->nt; t++) {
-                int h0, n; E->mheads(t, h0, n);
+                int h0, n; E->lanes[0]->mheads(t, h0, n);
                 MHead* p = aligned<MHead>(n);
                 for (int k = 0; k < n; k++) p[k].beta[0] = p[k].beta[1] = 1;
                 s->mh[i].push_back(p);
@@ -1539,7 +1701,7 @@ int dora_pos(Session* s) { return s->pos; }
 size_t dora_session_bytes(Engine* E, Session* s) {  // memory in use: the filled part of the latent cache, the SSM states
     const Cfg& c = E->m.c;
     size_t heads = 0, n = 0;
-    for (int t = 0; t < E->nt; t++) { int h0, k; E->mheads(t, h0, k); heads += k; }
+    for (int t = 0; t < E->nt; t++) { int h0, k; E->lanes[0]->mheads(t, h0, k); heads += k; }
     for (auto& l : E->m.layers) n += l.mamba ? (size_t)c.H * c.P * (c.N + PEND) * 4 + heads * sizeof(MHead) :
                                                (kv_len(c, s->pos) + (size_t)(E->nt - 1) * 2 * KVB * (c.Dc + c.Dr)) * sizeof(Half);
     return n;
@@ -1549,28 +1711,28 @@ void dora_stats(Session* s, long* o) { o[0] = s->steps; o[1] = s->drafts; o[2] =
 int dora_generate(Engine* E, Session* s, const int* prompt, int n_prompt, int max_new, int* out, int eos,
                   const int* ban, int n_ban, float temperature, float top_p, int top_k, float rep, int spec, int* eos_hit,
                   float* all_logits) {
-    std::lock_guard<std::mutex> g(E->run_mu);
+    Job j{s, prompt, n_prompt, max_new, out, eos, ban, n_ban, {temperature, top_p, rep, top_k}, spec != 0, all_logits};
+    auto push = [&] { std::lock_guard<std::mutex> lk(E->mu); E->queue.push_back(&j); E->queued++; };
+    if (E->server.joinable()) {
+        push();
+        E->cv0.notify_one();
+        std::unique_lock<std::mutex> lk(j.mu);
+        j.cv.wait(lk, [&] { return j.done; });
+    } else {
+        std::lock_guard<std::mutex> g(E->run_mu);
 #ifdef __APPLE__
-    qos_class_t old = QOS_CLASS_DEFAULT; int rel = 0;
-    pthread_get_qos_class_np(pthread_self(), &old, &rel);
-    worker_qos();
+        qos_class_t old = QOS_CLASS_DEFAULT; int rel = 0;
+        pthread_get_qos_class_np(pthread_self(), &old, &rel);
+        worker_qos();
 #endif
-    {
-        std::lock_guard<std::mutex> lk(E->mu);
-        E->s = s; E->prompt = prompt; E->n_prompt = n_prompt; E->max_new = max_new; E->out = out; E->eos = eos;
-        E->ban.assign(ban, ban + n_ban); E->p = {temperature, top_p, rep, top_k}; E->hit_eos = false;
-        E->all_logits = all_logits; E->n_out = 0; E->spec = spec;
-        if (n_prompt > 0) s->recent.clear();  // the repetition penalty looks at this turn only
-        E->job++;
+        push();
+        E->run();
+#ifdef __APPLE__
+        if (old != QOS_CLASS_UNSPECIFIED) pthread_set_qos_class_self_np(old, rel);
+#endif
     }
-    E->cv.notify_all();
-    uint32_t e = E->bar.f[0].v.load();
-    E->loop(0, e);
-#ifdef __APPLE__
-    if (old != QOS_CLASS_UNSPECIFIED) pthread_set_qos_class_self_np(old, rel);
-#endif
-    if (eos_hit) *eos_hit = E->hit_eos;
-    return E->n_out;
+    if (eos_hit) *eos_hit = j.hit_eos;
+    return j.n_out;
 }
 }
 
