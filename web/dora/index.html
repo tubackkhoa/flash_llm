@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dora · Sinh câu tiếng Việt</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      --bg: #f5f3ee;
+      --card: #fffdf9;
+      --ink: #25231f;
+      --muted: #756f66;
+      --line: #ddd8ce;
+      --accent: #b94d2f;
+      --accent-soft: #f7dfd5;
+      --ok: #237a57;
+      --warn: #9a5b13;
+      --shadow: 0 18px 50px rgba(72, 52, 34, .10);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #171614;
+        --card: #211f1c;
+        --ink: #f1ede5;
+        --muted: #aaa296;
+        --line: #39352f;
+        --accent: #e97b57;
+        --accent-soft: #472a21;
+        --ok: #65c99b;
+        --warn: #e4ad62;
+        --shadow: 0 18px 50px rgba(0, 0, 0, .28);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background:
+        radial-gradient(circle at 12% 8%, var(--accent-soft), transparent 32rem),
+        var(--bg);
+      color: var(--ink);
+      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .wrap { width: min(880px, 100%); margin: 0 auto; padding: 28px 18px 42px; }
+    header { display: flex; align-items: flex-start; gap: 18px; margin-bottom: 18px; }
+    header h1 { margin: 0; font-size: clamp(25px, 4vw, 38px); letter-spacing: -.03em; }
+    header p { margin: 4px 0 0; color: var(--muted); }
+    .badge {
+      margin-left: auto;
+      padding: 6px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--card);
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok), transparent 55%); }
+    .badge.bad { color: var(--accent); border-color: var(--accent); }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .status {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 10px 16px;
+      margin-bottom: 16px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    progress {
+      grid-column: 1 / -1;
+      width: 100%;
+      height: 7px;
+      accent-color: var(--accent);
+    }
+    progress:not([value]) { opacity: .75; }
+    .controls {
+      display: grid;
+      grid-template-columns: 1.2fr .8fr 1.2fr auto;
+      gap: 12px;
+      align-items: end;
+    }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+    select, button {
+      font: inherit;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 9px 11px;
+    }
+    select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button { cursor: pointer; transition: transform .12s ease, border-color .12s ease; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: .48; cursor: default; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 650; }
+    button.ghost { background: transparent; }
+    .range-row { display: flex; align-items: center; gap: 9px; min-height: 41px; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    output { min-width: 35px; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .toolbar { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+    .toolbar .spacer { flex: 1; }
+    .check { display: flex; grid-auto-flow: column; align-items: center; gap: 7px; cursor: pointer; }
+    #results { display: grid; gap: 12px; }
+    .hint { color: var(--muted); text-align: center; padding: 34px 12px; }
+    .sentence-card {
+      position: relative;
+      padding: 17px 18px 14px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(72, 52, 34, .06);
+    }
+    .sentence-card.active { border-color: color-mix(in srgb, var(--accent), transparent 35%); }
+    .card-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+    .tag {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .meta { margin-left: auto; color: var(--muted); font-size: 12px; }
+    .sentence { margin: 0; font-size: clamp(19px, 2.5vw, 24px); line-height: 1.45; letter-spacing: -.012em; }
+    .context { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
+    .actions button { padding: 6px 10px; font-size: 13px; background: transparent; }
+    .error { color: var(--accent); }
+    .footer { color: var(--muted); font-size: 13px; text-align: center; margin-top: 20px; }
+    @media (max-width: 700px) {
+      .wrap { padding-top: 18px; }
+      header { flex-wrap: wrap; }
+      .badge { margin-left: 0; }
+      .controls { grid-template-columns: 1fr 1fr; }
+      .controls .wide { grid-column: 1 / -1; }
+      .controls .actions-main { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Dora · Sinh câu tiếng Việt</h1>
+      <p>Chọn chủ đề hoặc để Dora tự bốc ngẫu nhiên. Mỗi lần tạo là một câu nói tự nhiên mới.</p>
+    </div>
+    <span id="badge" class="badge">Đang khởi tạo…</span>
+  </header>
+
+  <section class="panel" aria-label="Điều khiển">
+    <div class="status">
+      <span id="phase">Đang kiểm tra WebGPU và nạp Dora voice2 int4…</span>
+      <span id="model-info"></span>
+      <progress id="progress"></progress>
+    </div>
+
+    <div class="controls">
+      <label class="wide">Chủ đề
+        <select id="topic">
+          <option value="random">Ngẫu nhiên mọi chủ đề</option>
+          <option value="greeting">Chào hỏi</option>
+          <option value="feelings">Cảm xúc</option>
+          <option value="daily">Đời thường</option>
+          <option value="food">Ăn uống</option>
+          <option value="work">Công việc và học tập</option>
+          <option value="relax">Thư giãn</option>
+        </select>
+      </label>
+      <label>Số câu
+        <select id="count">
+          <option value="1">1 câu</option>
+          <option value="3" selected>3 câu</option>
+          <option value="5">5 câu</option>
+          <option value="10">10 câu</option>
+        </select>
+      </label>
+      <label class="wide">Độ sáng tạo
+        <div class="range-row">
+          <input id="temperature" type="range" min="0.5" max="1.2" step="0.05" value="0.9">
+          <output id="temp-value">0.90</output>
+        </div>
+      </label>
+      <button id="generate" class="primary actions-main" disabled>Tạo câu</button>
+    </div>
+
+    <div class="toolbar">
+      <label class="check"><input id="speak" type="checkbox"> Đọc to khi tạo xong</label>
+      <span class="spacer"></span>
+      <button id="stop" class="ghost" hidden>Dừng</button>
+      <button id="copy-all" class="ghost" disabled>Chép tất cả</button>
+    </div>
+  </section>
+
+  <section id="results" aria-live="polite">
+    <div class="hint" id="empty">Dora sẽ sinh những câu tiếng Việt mới ngay trên máy này.</div>
+  </section>
+
+  <p class="footer">Không có backend. Dora voice2 int4 chạy trực tiếp trong tab này bằng WebGPU.</p>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -142,6 +142,8 @@ Code của các thử nghiệm này vẫn còn trong repo:
 - `deploy/dora-web-native.service`: như trên, cho engine C++.
 - `deploy/Caddyfile`: https miễn phí bằng Caddy với tên miền `sslip.io`, không cần mua domain. Có https
   thì mic mới dùng được.
+- `web/dora/`: ứng dụng sinh câu tiếng Việt ngẫu nhiên chạy hoàn toàn trong trình duyệt bằng WebGPU
+  int4, không cần backend.
 
 ## Huấn luyện lại
 
