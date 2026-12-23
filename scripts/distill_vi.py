@@ -65,7 +65,7 @@ TRY_PROMPTS = [
     "Nếu ngày mai trời mưa, tôi nên chuẩn bị gì khi ra ngoài?",
     "So sánh ưu và nhược điểm của mèo và chó khi nuôi làm thú cưng",
 ]
-CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯]")
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 VI_CHARS = re.compile(r"[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]", re.I)
 
 
