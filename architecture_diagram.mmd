@@ -1,0 +1,40 @@
+graph TD
+    A[MiniMind For CausalLM] --> B[MiniMindModel]
+    B --> C[Embedding Layer<br/>vocab_size: 6400<br/>hidden_size: 768]
+    B --> D[Transformer Blocks<br/>x 8 layers]
+    
+    D --> E[MiniMindBlock]
+    
+    E --> F[RMSNorm (pre-layer)]
+    F --> G[Self-Attention]
+    
+    G --> H[QKV Projection<br/>Linear(hidden_size, 3*hidden_size)]
+    H --> I[RoPE<br/>Rotary Positional Embedding<br/>theta: 1,000,000]
+    I --> J[Attention Output<br/>Flash Attention optional]
+    J --> K[O Projection<br/>Linear(3*hidden_size, hidden_size)]
+    
+    F --> L[RMSNorm (post-layer)]
+    L --> M[MLP (Multi-Layer Perceptron)]
+    
+    M --> N[Gate 1<br/>Linear(hidden_size, intermediate_size)]
+    N --> O[Gate 2<br/>Linear(hidden_size, intermediate_size)]
+    O --> P[Activation<br/>SiLU/Swish]
+    P --> Q[Intermediate Linear<br/>Linear(intermediate_size, hidden_size)]
+    
+    G --> L
+    K --> L
+    
+    L --> M
+    
+    M --> R[Final Linear<br/>Linear(hidden_size, vocab_size)]
+    
+    C --> S[Token Embeddings]
+    S --> B
+    
+    style A fill:#2c3e50,stroke:#3498db,stroke-width:2px,color:#fff
+    style B fill:#34495e,stroke:#95a5a6,stroke-width:2px,color:#fff
+    style E fill:#27ae60,stroke:#2ecc71,stroke-width:2px,color:#fff
+    style G fill:#27ae60,stroke:#2ecc71,stroke-width:2px,color:#fff
+    style M fill:#e67e22,stroke:#d35400,stroke-width:2px,color:#fff
+    style H fill:#3498db,stroke:#2980b9,stroke-width:2px,color:#fff
+    style I fill:#8e44ad,stroke:#805ad5,stroke-width:2px,color:#fff
