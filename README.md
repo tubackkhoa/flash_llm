@@ -99,6 +99,53 @@ deepseek-flash đọc cả hai đoạn hội thoại theo hai thứ tự để t
 minimind-3 gần như không nói được tiếng Việt: tokenizer 6.400 từ Trung/Anh chỉ được khoảng 1,1 ký
 tự/token, nên câu trả lời thành chữ vô nghĩa.
 
+## Bản 41M (f40) và so sánh với Qwen3
+
+f40 cùng kiến trúc Flash nhưng to gấp đôi: d=512, 10 lớp `MAMAMAMAMA`, MLP 1408, **41,2M tham số**. Train bằng
+PyTorch trên một GPU RTX PRO 4000 (24 GB) trong khoảng 3,6 giờ, cùng ba bước như voice2 (`scripts/train_f40.sh`):
+
+| Bước | Token | Thời gian | Val loss |
+|---|---|---|---|
+| Pretrain (toàn bộ `vi` + `vi_mix`) | 560M | 200 phút | 2,212 |
+| Anneal (`vi_chat2`) | 39M | 11 phút | 1,832 |
+| SFT giọng nói (cùng dữ liệu và số token như voice2) | 10,2M | 3 phút | 1,685 |
+
+**Độ chính xác: bit trên mỗi ký tự** (càng thấp càng tốt; so được giữa các tokenizer khác nhau,
+`scripts/eval_bpc.py`). "Câu trả lời của Dora" là câu trả lời trong 1% hội thoại SFT không dùng để train.
+
+| Model | Câu trả lời của Dora | Hội thoại `vi_chat2` | Văn bản chung `vi_mix` |
+|---|---|---|---|
+| voice2 (20,6M) | 0,800 | 0,916 | 1,259 |
+| **f40 (41,2M)** | **0,657** | **0,720** | 1,019 |
+| Qwen3-0.6B | 1,240 | 1,148 | 1,221 |
+| Qwen3-4B-Instruct-2507 | 1,255 | 0,984 | **1,006** |
+
+`vi_chat2` và `vi_mix` cùng nguồn với dữ liệu train của Dora nên hai cột này có lợi cho Dora.
+
+**Chất lượng hội thoại** (24 kịch bản như trên, giám khảo Qwen3-4B-Instruct-2507 4-bit chạy trên máy). Qwen được cho
+system prompt đóng vai Dora: trả lời ngắn, văn nói, không markdown hay emoji.
+
+| So sánh | Thắng / thua / hòa | Điểm |
+|---|---|---|
+| f40 với voice2 | 13 / 4 / 7 | **69%** |
+| f40 với Qwen3-0.6B (có system prompt) | 23 / 0 / 1 | **98%** |
+| voice2 với Qwen3-0.6B (không system prompt) | 23 / 0 / 1 | 98% |
+| f40 với Qwen3-4B-Instruct (có system prompt) | 2 / 18 / 4 | 17% |
+
+Giám khảo cũng chính là Qwen3-4B nên có thể thiên vị câu trả lời của chính nó, dù nó vẫn dùng emoji. Qwen3-0.6B trả
+lời kiểu trợ lý chung chung, lặp "Chào bạn! Mình cảm ơn nhé!" và hay dùng emoji.
+
+**Tốc độ và bộ nhớ** (1 người dùng, token/giây; Dora khoảng 3,8 ký tự/token, Qwen3 khoảng 3,4 ký tự/token tiếng Việt):
+
+| Model | Mac M1 Pro | Bộ nhớ trên Mac | GPU RTX PRO 4000 (vLLM, bf16) | VRAM trọng số |
+|---|---|---|---|---|
+| voice2 20,6M | ~8.100 (engine C++, CPU 4 luồng) | ~90 MB | | |
+| f40 41,2M | ~3.200 (engine C++, CPU 4 luồng) | ~160 MB | | |
+| Qwen3-0.6B | 228 (MLX 4-bit, GPU) | 0,6 GB | 365 (16 người: 4.461 tổng) | 1,1 GB |
+| Qwen3-4B-Instruct | 61 (MLX 4-bit, GPU) | 2,5 GB | 71 (16 người: 737 tổng) | 7,6 GB |
+
+Engine C++ chạy f40 trên CPU vẫn nhanh hơn Qwen3-0.6B chạy trên GPU của Mac hơn 10 lần.
+
 ## Mô hình
 
 - **Kiến trúc Flash:** lai Mamba-3 và MLA (Multi-head Latent Attention), d=384, 8 lớp xen kẽ

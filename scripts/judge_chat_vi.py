@@ -103,7 +103,8 @@ def converse_hf(path, args):
         msgs = []
         for i, u in enumerate(turns):
             msgs.append({"role": "user", "content": u})
-            prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False)
+            sys_msg = [{"role": "system", "content": args.hf_system}] if args.hf_system else []
+            prompt = tok.apply_chat_template(sys_msg + msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False)
             mx.random.seed(args.seed + 100 * k + i)
             text = generate(model, tok, prompt, max_tokens=args.max_new_tokens, sampler=sampler, logits_processors=procs)
             text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).replace("<think>", "").strip()
@@ -168,6 +169,7 @@ def main():
     ap.add_argument("b")
     ap.add_argument("--judge", default="mlx-community/Qwen3-4B-Instruct-2507-4bit",
                     help="mlx-lm model, or api:MODEL for an OpenAI-compatible endpoint (see distill_vi.py)")
+    ap.add_argument("--hf_system", default=None, help="system prompt for Hugging Face models (they do not know Dora)")
     ap.add_argument("--tokenizer", default=os.path.join(ROOT, "model_vi"))
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--repetition_penalty", type=float, default=1.1)
