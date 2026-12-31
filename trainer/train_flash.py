@@ -101,7 +101,10 @@ def build(args, vocab_size, tok):
     ids = dict(vocab_size=vocab_size, bos_token_id=tok.bos_token_id, eos_token_id=tok.eos_token_id,
                pad_token_id=tok.pad_token_id)
     if args.arch == "flash":
-        cfg = FlashConfig(**PRESETS[args.preset], mtp_weight=args.mtp_weight, **ids)
+        preset = dict(PRESETS[args.preset])
+        preset.update({k: v for k, v in (("layer_pattern", args.pattern), ("hidden_size", args.hidden),
+                                         ("intermediate_size", args.intermediate)) if v})
+        cfg = FlashConfig(**preset, mtp_weight=args.mtp_weight, **ids)
         return MiniMindFlash(cfg), cfg.to_dict()
     from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
     p = PRESETS[args.preset]
@@ -159,6 +162,12 @@ def main():
     ap.add_argument("--mode", choices=["pretrain", "sft"], required=True)
     ap.add_argument("--arch", choices=["flash", "minimind"], default="flash")
     ap.add_argument("--preset", choices=list(PRESETS), default="small")
+    ap.add_argument("--pattern", default=None, help="override the preset's layer pattern, e.g. MAMAMAMA")
+    ap.add_argument("--hidden", type=int, default=None, help="override the preset's hidden size")
+    ap.add_argument("--intermediate", type=int, default=None, help="override the preset's MLP size")
+    ap.add_argument("--optim", choices=["adamw", "muon"], default="adamw",
+                    help="muon: Muon for the 2-D hidden matrices, AdamW for the embedding and 1-D params")
+    ap.add_argument("--muon_lr_mult", type=float, default=10.0, help="Muon LR = this x the AdamW LR")
     ap.add_argument("--minutes", type=float, default=60, help="wall-clock training budget")
     ap.add_argument("--max_steps", type=int, default=0, help="optional step limit (0 = time only)")
     ap.add_argument("--batch_size", type=int, default=8)
@@ -193,6 +202,9 @@ def main():
     model, cfg_dict = build(args, len(tok), tok)
     if args.init:
         ck = torch.load(args.init, map_location="cpu")
+        if args.arch == "flash":  # continue with the checkpoint's own shape
+            model = MiniMindFlash(FlashConfig(**{**ck["config"], "mtp_weight": args.mtp_weight}))
+            cfg_dict = model.config.to_dict()
         missing, unexpected = model.load_state_dict({k: v.float() for k, v in ck["model"].items()}, strict=False)
         print(f"init from {args.init} (missing {len(missing)}, unexpected {len(unexpected)})")
     if isinstance(model, MiniMindFlash):
@@ -200,17 +212,25 @@ def main():
         cfg_dict["mtp_weight"] = args.mtp_weight
     model.to(device).train()
     n_params = sum(p.numel() for p in model.parameters()) / 1e6
-    print(f"{args.arch} {args.preset}: {n_params:.1f}M params on {device} ({args.dtype}), mode {args.mode}, "
+    print(f"{args.arch} {model.config.layer_pattern if args.arch == 'flash' else args.preset} "
+          f"d={cfg_dict.get('hidden_size', '')}: {n_params:.1f}M params on {device} ({args.dtype}), mode {args.mode}, "
           f"budget {args.minutes} min, peak lr {lr_peak}, mtp_weight {args.mtp_weight}")
 
     data = (PretrainData(os.path.join(args.data_dir, "pretrain.bin"), args.seq_len) if args.mode == "pretrain"
             else SFTData(args.data_dir))
 
-    decay = [p for n, p in model.named_parameters() if p.dim() >= 2]
-    no_decay = [p for n, p in model.named_parameters() if p.dim() < 2]
-    opt = torch.optim.AdamW([{"params": decay, "weight_decay": args.weight_decay},
-                             {"params": no_decay, "weight_decay": 0.0}], lr=lr_peak, betas=(0.9, 0.95), eps=1e-8,
-                            fused=device == "cuda")
+    params = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    hidden = [p for n, p in params if args.optim == "muon" and p.dim() == 2 and "embed_tokens" not in n
+              and "lm_head" not in n]
+    taken = {id(p) for p in hidden}
+    decay = [p for n, p in params if p.dim() >= 2 and id(p) not in taken]
+    no_decay = [p for n, p in params if p.dim() < 2]
+    opts = [(torch.optim.AdamW([{"params": decay, "weight_decay": args.weight_decay},
+                                {"params": no_decay, "weight_decay": 0.0}], lr=lr_peak, betas=(0.9, 0.95), eps=1e-8,
+                               fused=device == "cuda"), 1.0)]
+    if hidden:  # as in train_flash_mlx.py: no weight decay on the Muon matrices
+        opts.append((torch.optim.Muon(hidden, lr=lr_peak * args.muon_lr_mult, momentum=0.95, weight_decay=0.0),
+                     args.muon_lr_mult))
     dtype = getattr(torch, args.dtype)
     use_amp = device != "cpu" and args.dtype != "float32"
     ctx = (lambda: torch.autocast(device, dtype=dtype)) if use_amp else (lambda: torch.autocast(device, enabled=False))
@@ -235,8 +255,9 @@ def main():
         if progress >= 1:
             break
         lr = lr_at(progress, lr_peak)
-        for g in opt.param_groups:
-            g["lr"] = lr
+        for o, mult in opts:
+            for g in o.param_groups:
+                g["lr"] = lr * mult
         for _ in range(args.accum):
             x, y = data.batch(args.batch_size)
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
@@ -246,11 +267,13 @@ def main():
             tokens += x.numel()
             log_loss += ce.item()
             log_n += 1
-        scaler.unscale_(opt)
+        for o, _ in opts:
+            scaler.unscale_(o)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        scaler.step(opt)
+        for o, _ in opts:
+            scaler.step(o)
+            o.zero_grad(set_to_none=True)
         scaler.update()
-        opt.zero_grad(set_to_none=True)
         step += 1
 
         if step % 20 == 0:

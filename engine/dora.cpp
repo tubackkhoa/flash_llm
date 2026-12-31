@@ -73,6 +73,7 @@ constexpr int MT = 2;      // most tokens per pass
 constexpr int FOLD = 16;   // a Mamba state is brought up to date every FOLD tokens
 constexpr int PEND = FOLD + 1;
 constexpr int DRAFT_VOCAB = 3072;  // drafts come from the first ids: the tokenizer numbers its merges by frequency (93% of the text)
+constexpr int WMAX = 1536;  // widest vector the fixed buffers hold (MLP width at most this)
 
 template <class T> T* aligned(size_t n) {
     void* p = nullptr;
@@ -278,8 +279,8 @@ inline void panel_f32(const float* w, const float* x, int cols, float* y) {
 struct QVec {
     // On ARM q holds signed int8. On AVX2 q holds unsigned 7-bit values in [1,127];
     // panel_i8 subtracts the 64 bias via precomputed weight row sums.
-    alignas(LINE) int8_t q[1024];
-    alignas(LINE) float f[1024];
+    alignas(LINE) int8_t q[WMAX];
+    alignas(LINE) float f[WMAX];
     float s;
 };
 inline float maxabs(const float* x, int n) {
@@ -657,7 +658,7 @@ struct Engine {
 
 namespace {
 inline void rms_quant(QVec& v, const float* x, const float* w, int n, float eps, bool i8) {
-    alignas(LINE) float u[1024 + 16];
+    alignas(LINE) float u[WMAX + 16];
     float32x4_t a[4] = {vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0), vdupq_n_f32(0)}, mx = vdupq_n_f32(0);
     for (int i = 0; i < n; i += 16)
         for (int j = 0; j < 4; j++) {
@@ -791,7 +792,7 @@ void Engine::meet(int t, uint32_t& e, int normed) {
 void Lane::mlp(int t, const float* n2, const Mat& gate, const Mat& up, const Mat& down) {
     Scratch& c = scr[t]; const Ctx& X = ctx[t]; const int par = X.par;
     const bool i8 = m.c.bits == 8;
-    alignas(LINE) float g[MT][1024], u[MT][1024];
+    alignas(LINE) float g[MT][WMAX], u[MT][WMAX];
     float *gp[MT] = {g[0], g[1]}, *upp[MT] = {u[0], u[1]}, *pp[MT] = {pub[par][t].part[0], pub[par][t].part[1]};
     for (int k = 0; k < T; k++) rms_quant(c.v[k], X.x[k], n2, m.c.d, 1e-6f, i8);
     int a, b; split(gate.panels, t, nt, a, b);
@@ -1274,7 +1275,7 @@ void Lane::draft2(int t) {
     Scratch& c = scr[t]; Ctx& X = ctx[t];
     const int d = m.c.d;
     const bool i8 = m.c.bits == 8;
-    alignas(LINE) float g[1024], up[1024];
+    alignas(LINE) float g[WMAX], up[WMAX];
     float* xw = X.xw;
     int a, b;
     memcpy(xw, xd, d * 4);
@@ -1550,7 +1551,7 @@ Engine* dora_load(const char* path, int threads, int bits) try {
     c.bits = r.bits; c.theta = (float)ck.num("rope_theta"); c.A_floor = (float)ck.num("A_floor");
     // sizes the fixed buffers and kernels support
     const int nr = 2 * c.N + 3 * c.H + c.na;
-    if (c.d > 512 || (c.Dn + c.Dr) % 32 || nr > 256 || c.na > 32 || c.Dc + c.Dr > 256 || c.d % 32 || c.I > 1024 || c.I % 32 || c.H * c.P > 1024 || c.P % 32 || c.N != 64 || c.na % 4 || c.Dn % 16 || c.Dn > 64 ||
+    if (c.d > 512 || (c.Dn + c.Dr) % 32 || nr > 256 || c.na > 32 || c.Dc + c.Dr > 256 || c.d % 32 || c.I > WMAX || c.I % 32 || c.H * c.P > 1024 || c.P % 32 || c.N != 64 || c.na % 4 || c.Dn % 16 || c.Dn > 64 ||
         c.Dc != 128 || c.mh > 8 || c.Dr > 64 || c.Dv % 32 || c.mh * c.Dv > 1024 || c.V % 32 || c.V < DRAFT_VOCAB || !ck.num("mtp"))
         throw std::runtime_error("model shape not supported by the engine");
     const int di = c.H * c.P;
