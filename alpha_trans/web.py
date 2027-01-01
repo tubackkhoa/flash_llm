@@ -67,7 +67,7 @@ textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;
 <h1>Alpha-Trans</h1><div class="sub" id="info"></div>
 <div class="bar top"><div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
 <button class="mic" id="mic">🎤 Nói</button><span class="chip" id="ml"></span></div>
-<div class="bar"><div class="seg" id="beam"><button data-b="1" class="on">Greedy</button><button data-b="4">Beam 4</button></div>
+<div class="bar"><div class="seg" id="beam"><button data-b="4" class="on">Beam 4</button><button data-b="1">Greedy</button></div>
 <label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
 <label class="chk"><input type="checkbox" id="auto" checked> Tự dịch sau 1 giây ngừng gõ</label>
 <span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> 🔊 Đọc bản dịch</label>
@@ -76,7 +76,7 @@ textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;
 <div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" placeholder="Gõ câu cần dịch… Enter để sang câu mới (Shift+Enter để xuống dòng)" autofocus></textarea></div>
 <div class="pane"><h2 id="tl">Bản dịch</h2><div id="out"></div><div class="stat" id="stat"></div></div></div>
 <div class="ex" id="ex"></div><div class="hist" id="hist"></div></main><script>
-const $=id=>document.getElementById(id);let dir="envi",beam=1,timer=null,seq=0;
+const $=id=>document.getElementById(id);let dir="envi",beam=4,timer=null,seq=0;
 /*BACKEND*/
 const mt=(text,direction,beam)=>fetch("/translate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,direction,beam})}).then(r=>r.json()).catch(e=>({error:e.message}));
 const ttsInfo=()=>fetch("/tts").then(r=>r.ok?r.json():null).catch(()=>null);
