@@ -1,9 +1,11 @@
 // Alpha-Trans inference engine: one C file, no library needed. It becomes a WebAssembly module of a few tens of KB for the
 // browser (build.sh) and the same code compiles natively for a device (NEON on ARM, plain C elsewhere).
 //
-// The model file (export_engine.py) holds every matrix as int8 with one scale per output row. A layer's input is turned into
-// int8 on the fly (one scale per token), the products are summed as integers, and the result goes back to float. Attention,
-// normalisation and the rest work in float: they are a small part of the time.
+// The model file (export_engine.py) holds every matrix as int8 with one scale per output row, or (header word 9 = 4) as 4-bit
+// numbers with one scale per row and group of 32 inputs (half the download). A 4-bit matrix becomes int8 rows when it is loaded, so
+// both run the same code at the same speed. A layer's input is turned into int8 on the fly (one scale per token), the products are
+// summed as integers, and the result goes back to float. Attention, normalisation and the rest work in float: they are a small part
+// of the time.
 //
 //   at_alloc(n)                    memory for the model file; the caller copies the file there
 //   at_load(ptr, len)              0 = ready, negative = the file is not a model this engine reads
@@ -16,6 +18,7 @@
 #define MAX_OUT 256
 #define MAX_BEAM 8
 #define MAX_LAYERS 16
+#define MAX_WIDE 8192
 enum { BOS = 2, EOS = 3 };
 
 // ---------------------------------------------------------------- memory
@@ -111,7 +114,8 @@ typedef struct { Lin q, k, v, o; } Att;
 typedef struct { Norm n1, n2; Att att; Lin a, b; } EncLayer;
 typedef struct { Norm n1, n2, n3; Att att, cross; Lin a, b; } DecLayer;
 static struct {
-  int ready, V, d, h, enc_ff, dec_ff, nenc, ndec, max_len, wide;          // wide = the largest layer input
+  int ready, V, d, h, enc_ff, dec_ff, nenc, ndec, max_len, wide, bits, bad;  // wide = the largest layer input; bits 8 or 4
+  float *row;                                                              // one row of a 4-bit matrix while it is turned into int8
   Lin emb;                                                                 // V x d: a row is a token's embedding, and the matrix is the output layer
   EncLayer enc[MAX_LAYERS]; DecLayer dec[MAX_LAYERS]; Norm enc_norm, dec_norm; float *pe;
 } M;
@@ -120,7 +124,29 @@ static int32_t SRC[MAX_SRC], OUT[MAX_OUT];
 static const uint8_t *rp, *rend;
 static const float *rf(size_t n) { const float *p = (const float *)rp; rp += 4 * n; return p; }
 static const int8_t *rb(size_t n) { const int8_t *p = (const int8_t *)rp; rp += (n + 3) & ~(size_t)3; return p; }
-static void rlin(Lin *l, int out, int in) { l->out = out; l->in = in; l->scale = rf(out); l->bias = rf(out); l->w = rb((size_t)out * in); }
+static float half(uint16_t h) {                                          // IEEE half -> float
+  uint32_t s = (uint32_t)(h & 0x8000) << 16, e = (h >> 10) & 31, m = h & 1023; union { uint32_t u; float f; } v;
+  if (e == 0) { float f = m * (1.0f / 16777216.0f); return s ? -f : f; }
+  v.u = s | (e == 31 ? 0x7F800000u | (m << 13) : ((e + 112) << 23) | (m << 13)); return v.f;
+}
+// A 4-bit row, byte k of a group of 32 = (input k + 8) | (input k + 16 + 8) << 4 with one float16 scale per group, is turned into
+// int8 with one scale for the row: the value of each weight is kept to within half an int8 step.
+static void rlin(Lin *l, int out, int in) {
+  l->out = out; l->in = in;
+  if (M.bits != 4) { l->scale = rf(out); l->bias = rf(out); l->w = rb((size_t)out * in); return; }
+  int G = in / 32; l->bias = rf(out); const uint16_t *h = (const uint16_t *)rb(2 * (size_t)out * G); const uint8_t *p = (const uint8_t *)rb((size_t)out * in / 2);
+  float *sc = sys_alloc((size_t)out * sizeof(float)); int8_t *w = sys_alloc((size_t)out * in); float *row = M.row;
+  if (!sc || !w) { M.bad = 1; return; }
+  for (int o = 0; o < out; o++, p += in / 2, h += G) {
+    float m = 0;
+    for (int g = 0; g < G; g++) { float s = half(h[g]); const uint8_t *b = p + g * 16;
+      for (int j = 0; j < 16; j++) { row[g * 32 + j] = ((b[j] & 15) - 8) * s; row[g * 32 + 16 + j] = ((b[j] >> 4) - 8) * s; } }
+    for (int i = 0; i < in; i++) { float a = row[i] < 0 ? -row[i] : row[i]; if (a > m) m = a; }
+    float k = m > 0 ? 127.0f / m : 0; sc[o] = m > 0 ? m / 127.0f : 1;
+    for (int i = 0; i < in; i++) { float f = row[i] * k; w[(size_t)o * in + i] = (int8_t)(int)(f + (f >= 0 ? 0.5f : -0.5f)); }
+  }
+  l->scale = sc; l->w = w;
+}
 static void rnorm(Norm *n, int d) { n->g = rf(d); n->b = rf(d); }
 static void ratt(Att *a, int d) { rlin(&a->q, d, d); rlin(&a->k, d, d); rlin(&a->v, d, d); rlin(&a->o, d, d); }
 
@@ -131,16 +157,19 @@ EXPORT(at_out) int32_t *at_out(void) { return OUT; }
 EXPORT(at_load) int at_load(const uint8_t *blob, uint32_t len) {
   const uint32_t *h = (const uint32_t *)blob; M.ready = 0;
   if (len < 64 || h[0] != 0x314D5441u) return -1;                          // "ATM1"
-  M.V = h[1]; M.d = h[2]; M.h = h[3]; M.enc_ff = h[4]; M.dec_ff = h[5]; M.nenc = h[6]; M.ndec = h[7]; M.max_len = h[8];
-  if (M.nenc > MAX_LAYERS || M.ndec > MAX_LAYERS || M.d % 16 || M.enc_ff % 16 || M.dec_ff % 16 || M.d % M.h || M.V % 4 || M.max_len < MAX_OUT) return -2;
+  M.V = h[1]; M.d = h[2]; M.h = h[3]; M.enc_ff = h[4]; M.dec_ff = h[5]; M.nenc = h[6]; M.ndec = h[7]; M.max_len = h[8]; M.bits = h[9] ? (int)h[9] : 8; M.bad = 0;
+  int q = M.bits == 4 ? 32 : 16;
+  if ((M.bits != 8 && M.bits != 4) || M.nenc > MAX_LAYERS || M.ndec > MAX_LAYERS || M.d % q || M.enc_ff % q || M.dec_ff % q || M.d % M.h || M.V % 4 || M.max_len < MAX_OUT) return -2;
   rp = blob + 64; rend = blob + len; int d = M.d;
+  M.wide = M.enc_ff > M.dec_ff ? M.enc_ff : M.dec_ff; if (d > M.wide) M.wide = d;
+  if (M.bits == 4 && !M.row && !(M.row = sys_alloc((size_t)MAX_WIDE * sizeof(float)))) return -4;
+  if (M.wide > MAX_WIDE) return -2;
   rlin(&M.emb, M.V, d);
   for (int i = 0; i < M.nenc; i++) { EncLayer *l = &M.enc[i]; rnorm(&l->n1, d); ratt(&l->att, d); rnorm(&l->n2, d); rlin(&l->a, M.enc_ff, d); rlin(&l->b, d, M.enc_ff); }
   rnorm(&M.enc_norm, d);
   for (int i = 0; i < M.ndec; i++) { DecLayer *l = &M.dec[i]; rnorm(&l->n1, d); ratt(&l->att, d); rnorm(&l->n2, d); ratt(&l->cross, d); rnorm(&l->n3, d); rlin(&l->a, M.dec_ff, d); rlin(&l->b, d, M.dec_ff); }
   rnorm(&M.dec_norm, d);
-  if (rp != rend) return -3;
-  M.wide = M.enc_ff > M.dec_ff ? M.enc_ff : M.dec_ff; if (d > M.wide) M.wide = d;
+  if (M.bad) return -4; if (rp != rend) return -3;
   M.pe = sys_alloc((size_t)M.max_len * d * sizeof(float)); if (!M.pe) return -4;
   for (int i = 0; i < d; i += 2) {                                         // the same float32 steps as the training code
     float div = (float)d_exp((double)((float)i * (float)(-9.210340371976184 / d)));

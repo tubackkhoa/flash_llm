@@ -24,10 +24,10 @@ def main():
     for d in sorted(p for p in (site / "models").glob("*") if (p / "vocab.json").exists()):
         v = json.loads((d / "vocab.json").read_text(encoding="utf-8")); p = v["params_m"]      # "label" in vocab.json: a name of your own for the switch
         models.append({"id": d.name, "label": v.get("label") or (f"{p:.1f}".replace(".", ",") if p < 10 else f"{p:.0f}") + "M", "dir": f"models/{d.name}/", "params_m": p,
-                       "mb": v.get("bytes", 0) / 1e6, "own": "model" in v, "onnx": (d / "encoder.onnx").exists()})
+                       "mb": v.get("bytes", 0) / 1e6, "bits": v.get("bits", 8), "own": "model" in v, "onnx": (d / "encoder.onnx").exists()})
     if not models: sys.exit(f"{site}/models holds no model: run export_engine.py first")
     models.sort(key=lambda m: (m["id"] != a.default, m["params_m"])); own, onnx = any(m["own"] for m in models), any(m["onnx"] for m in models)
-    (site / "models/index.json").write_text(json.dumps([{k: m[k] for k in ("id", "label", "dir", "params_m", "mb")} for m in models], ensure_ascii=False), encoding="utf-8")
+    (site / "models/index.json").write_text(json.dumps([{k: m[k] for k in ("id", "label", "dir", "params_m", "mb", "bits")} for m in models], ensure_ascii=False), encoding="utf-8")
     sys.path.insert(0, str(HERE)); from web import PAGE
     page, n = re.subn(r"/\*BACKEND\*/.*?/\*END\*/", lambda _: (HERE / "browser/backend.js").read_text(encoding="utf-8").strip(), PAGE, flags=re.S); assert n == 1
     (site / "index.html").write_text(page, encoding="utf-8")

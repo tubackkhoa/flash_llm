@@ -9,7 +9,7 @@ function mtStart(m){const old=mtOk;mtLoaded=new Promise(a=>mtOk=a);if(old)old(fa
  w.onerror=e=>{if(w!==mtw)return;$("info").textContent="Không chạy được model trong trình duyệt này: "+(e.message||"lỗi worker");ok(false)};
  w.onmessage=e=>{if(w!==mtw)return;const d=e.data;
   if(d.type==="progress")$("info").textContent="Đang tải model "+m.label+" về máy… "+Math.round(d.loaded/1e6)+" / "+Math.round(d.total/1e6)+" MB";
-  else if(d.type==="ready"){const i=d.info;$("info").textContent="Alpha-Trans "+m.label+" · "+i.mb.toFixed(1)+" MB int8 · chạy ngay trong trình duyệt bằng "+i.runtime+", "+i.threads+" luồng, không gửi gì lên máy chủ · tải và khởi động "+(i.load_ms/1000).toFixed(1)+" giây";ok(true)}
+  else if(d.type==="ready"){const i=d.info;$("info").textContent="Alpha-Trans "+m.label+" · "+i.mb.toFixed(1)+" MB "+(m.bits===4?"4 bit":"int8")+" · chạy ngay trong trình duyệt bằng "+i.runtime+", "+i.threads+" luồng, không gửi gì lên máy chủ · tải và khởi động "+(i.load_ms/1000).toFixed(1)+" giây";ok(true)}
   else if(d.type==="result"){mtJobs.get(d.id)?.(d);mtJobs.delete(d.id)}
   else if(d.type==="error"){if(d.id==null){$("info").textContent="Không tải được model: "+d.message;ok(false)}else{mtJobs.get(d.id)?.({error:d.message});mtJobs.delete(d.id)}}};
  w.postMessage({type:"init",model:new URL(m.dir,location.href).href,engine:mtQ.get("engine")||""})}

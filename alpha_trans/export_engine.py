@@ -1,12 +1,15 @@
 """A checkpoint as one file for the Alpha-Trans engine (engine/alpha_trans.c), which runs it in the browser and on devices.
 
     python alpha_trans/export_engine.py CKPT.pt TOKENIZER_DIR OUT_DIR          # OUT_DIR/model.atm and OUT_DIR/vocab.json
+    BITS=4 python alpha_trans/export_engine.py ...                             # 4-bit weights (for a checkpoint fine-tuned with --qat 4)
     python alpha_trans/export_engine.py check OUT_DIR CKPT.pt TOKENIZER_DIR [N]  # the native engine against PyTorch and the references
 
 model.atm (little endian): 16 x uint32 header ("ATM1", vocab, d, heads, encoder ff, decoder ff, encoder layers, decoder
 layers, max length), then the matrices in the order the engine reads them. A matrix [out, in] is stored as
-float32 scale[out], float32 bias[out], int8 weights[out * in]: weight = int8 * scale of its row. The embedding is stored once
-(it is also the output layer, with the output bias as its bias). vocab.json is for browser/tokenizer.js.
+float32 scale[out], float32 bias[out], int8 weights[out * in]: weight = int8 * scale of its row. With 4 bits (header word 9 = 4):
+float32 bias[out], float16 scale[out * in / 32] (one per row and group of 32 inputs), then per group 16 bytes, byte k = (input k + 8)
+| (input k + 16 + 8) << 4, values -7..7 (train_student.py's fq_w). The embedding is stored once (it is also the output layer, with
+the output bias as its bias). Every part is padded to 4 bytes. vocab.json is for browser/tokenizer.js.
 """
 import ctypes, json, os, re, struct, sys, time, numpy as np, torch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -19,14 +22,20 @@ def load(ckpt):
 def export(ckpt, tok_dir, out):
     import sentencepiece as spm
     os.makedirs(out, exist_ok=True); m, ck = load(ckpt); c = ck["cfg"]; sd = {k: v.float().numpy() for k, v in m.state_dict().items()}; parts = []
+    bits = int(os.environ.get("BITS", "8"))
     def lin(w, b):
+        if bits == 4: return lin4(w, b)
         w = w.astype(np.float32); top = np.abs(w).max(1); s = np.where(top > 0, top / 127, 1).astype(np.float32)
         q = np.clip(np.rint(w / s[:, None]), -127, 127).astype(np.int8).tobytes(); parts.extend([s.tobytes(), b.astype(np.float32).tobytes(), q + b"\0" * (-len(q) % 4)])
+    def lin4(w, b):
+        g = w.astype(np.float32).reshape(w.shape[0], -1, 32); top = np.abs(g).max(-1); s = np.where(top > 0, top / 7, 1).astype(np.float32)
+        q = (np.clip(np.rint(g / s[..., None]), -7, 7) + 8).astype(np.uint8); packed = (q[..., :16] | (q[..., 16:] << 4)).astype(np.uint8).tobytes()
+        h = s.astype(np.float16).tobytes(); parts.extend([b.astype(np.float32).tobytes(), h + b"\0" * (-len(h) % 4), packed])
     def norm(p): parts.extend([sd[p + ".weight"].astype(np.float32).tobytes(), sd[p + ".bias"].astype(np.float32).tobytes()])
     def att(p):
         for n in "qkvo": lin(sd[f"{p}.{n}.weight"], sd[f"{p}.{n}.bias"])
     def ffn(p): lin(sd[p + ".a.weight"], sd[p + ".a.bias"]); lin(sd[p + ".b.weight"], sd[p + ".b.bias"])
-    parts.append(struct.pack("<16I", 0x314D5441, c["vocab"], c["d"], c["heads"], c["ff"], c["dec_ff"], c["enc"], c["dec"], c["max_len"], *[0] * 7))
+    parts.append(struct.pack("<16I", 0x314D5441, c["vocab"], c["d"], c["heads"], c["ff"], c["dec_ff"], c["enc"], c["dec"], c["max_len"], 4 if bits == 4 else 0, *[0] * 6))
     lin(sd["emb.weight"], sd["out_bias"])
     for i in range(c["enc"]): norm(f"enc.{i}.n1"); att(f"enc.{i}.att"); norm(f"enc.{i}.n2"); ffn(f"enc.{i}.ff")
     norm("enc_norm")
@@ -35,7 +44,7 @@ def export(ckpt, tok_dir, out):
     blob = b"".join(parts); open(f"{out}/model.atm", "wb").write(blob)
     sp = spm.SentencePieceProcessor(model_file=f"{tok_dir}/spm.model"); n = sp.get_piece_size(); assert n == c["vocab"]
     v = {"pieces": [sp.id_to_piece(i) for i in range(n)], "scores": [sp.get_score(i) for i in range(n)], "model": "model.atm", "bytes": len(blob),
-         "step": ck.get("step"), "params_m": round(sum(p.numel() for p in m.parameters()) / 1e6, 1)}
+         "step": ck.get("step"), "params_m": round(sum(p.numel() for p in m.parameters()) / 1e6, 1), **({"bits": 4} if bits == 4 else {})}
     old = json.load(open(f"{out}/vocab.json", encoding="utf-8")) if os.path.exists(f"{out}/vocab.json") else {}       # export_web.py's entries stay if they are of this checkpoint
     json.dump({**(old if (old.get("step"), old.get("pieces")) == (v["step"], v["pieces"]) else {}), **v}, open(f"{out}/vocab.json", "w", encoding="utf-8"), ensure_ascii=False)
     print(f"{out}/model.atm: {len(blob) / 1e6:.1f} MB, step {ck.get('step')}, {sum(p.numel() for p in m.parameters()) / 1e6:.1f}M parameters")

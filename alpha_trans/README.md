@@ -8,13 +8,15 @@ Dùng thử (trang tĩnh, không có backend): https://tubackkhoa.github.io/flas
 
 ## Các bản model
 
-| Bản | Tham số | Kiến trúc | File int8 | Trên trang |
+| Bản | Tham số | Kiến trúc | File | Trên trang |
 |---|---|---|---|---|
-| 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512 | 10,3 MB | mặc định |
-| 8,9M | 8,9M | encoder 6 lớp + decoder 2 lớp, d 256, FFN 1024 | 9,1 MB | tuỳ chọn |
-| 10M + DeepSeek | 10,0M | như bản 10M; 627 nghìn câu đời thường lấy bản dịch của DeepSeek-flash thay cho EnViT5 | 10,3 MB | tuỳ chọn, để so độ tự nhiên |
+| 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512; 627 nghìn câu đời thường do DeepSeek-flash dịch thay EnViT5 | 10,3 MB int8 | mặc định |
+| 10M 4 bit | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | tuỳ chọn |
 
-Cả ba dùng chung từ vựng SentencePiece 8k cho hai ngôn ngữ, một bảng embedding cho nguồn, đích và lớp ra, không dropout.
+Bản 4 bit được engine đổi sang int8 lúc nạp, nên chạy nhanh bằng bản int8; lợi ích là tải về và lưu trữ chỉ bằng khoảng một nửa.
+(Tính trực tiếp trên 4 bit chậm hơn khoảng 60% trong thử nghiệm, vì mỗi nhóm 32 trọng số phải nhân thêm hệ số riêng.)
+
+Các bản dùng chung từ vựng SentencePiece 8k cho hai ngôn ngữ, một bảng embedding cho nguồn, đích và lớp ra, không dropout.
 Hướng dịch chọn bằng thẻ đầu câu nguồn (`>>vi<<`, `>>en<<`).
 
 ## Kết quả
@@ -24,9 +26,10 @@ Mỗi ô: **en→vi greedy / vi→en beam 4**, đúng cách trang web đang ch�
 
 | Model | Tham số | Thoại phim (3.000 câu) | Câu lệnh nói, MASSIVE (2.393) | Thoại XNLI (1.302) | ms mỗi câu: greedy / beam 4 |
 |---|---|---|---|---|---|
-| **Alpha-Trans 10M** | 10,0M, 2 chiều | 25,21 / 27,38 | 29,67 / 30,98 | 45,47 / 35,15 | 3,0 / 6,9 |
-| Alpha-Trans 8,9M | 8,9M, 2 chiều | 24,89 / 26,77 | 28,43 / 30,54 | 44,32 / 34,07 | 2,6 / 6,8 |
-| Alpha-Trans 10M + DeepSeek | 10,0M, 2 chiều | 25,20 / 27,57 | 29,99 / 31,13 | 45,70 / 34,66 | 3,0 / 7,0 |
+| **Alpha-Trans 10M** (int8, 10,3 MB) | 10,0M, 2 chiều | 25,20 / 27,57 | 29,99 / 31,13 | 45,70 / 34,66 | 3,0 / 7,0 |
+| **Alpha-Trans 10M 4 bit** (5,8 MB) | 10,0M, 2 chiều | 24,88 / 27,63 | 28,91 / 31,35 | 44,43 / 34,73 | 3,0 / 7,0 |
+| Alpha-Trans 10M không DeepSeek (không còn trên trang) | 10,0M, 2 chiều | 25,21 / 27,38 | 29,67 / 30,98 | 45,47 / 35,15 | 3,0 / 6,9 |
+| Alpha-Trans 8,9M (không còn trên trang) | 8,9M, 2 chiều | 24,89 / 26,77 | 28,43 / 30,54 | 44,32 / 34,07 | 2,6 / 6,8 |
 | OPUS-MT | khoảng 72M mỗi chiều | 28,47 / 33,38 (đã thấy bộ test) | 25,33 / 30,23 | 41,06 / 34,96 | 40,5 / 49,2 |
 | HPLT-v2 | 77M mỗi chiều | 21,49 / 25,79 | 31,21 / 36,94 | 50,26 / 36,38 | 46,7 / 48,7 |
 | EnViT5 (giáo viên) | 275M, 2 chiều | 28,83 / 33,41 | 30,99 / 37,83 | 45,02 / 39,26 | chạy GPU |
@@ -41,9 +44,11 @@ HPLT-v2 bằng CTranslate2 int8.
   trong dữ liệu OpenSubtitles mà OPUS-MT đã học.
 - Trên câu lệnh nói nó hơn OPUS-MT 4,3 / 0,8 điểm, kém HPLT-v2 1,5 / 6,0 điểm.
 - Chiều Việt→Anh là chỗ còn kém giáo viên nhiều nhất (4–7 điểm).
-- Bản có DeepSeek-flash và bản không có gần như ngang nhau (chênh từ -0,5 đến +0,3 điểm tuỳ ô). BLEU không đo độ tự
-  nhiên, nên cả hai được để trên trang cho người dùng tự so.
-- Bản 10M hơn bản 8,9M 0,3–1,2 điểm; bản 8,9M mới train 60.000 bước, bản 10M train 120.000 bước.
+- Bản có DeepSeek-flash và bản không có gần như ngang nhau: cộng sáu ô thì bản DeepSeek hơn 0,39 điểm. Giám khảo
+  SEA-LION 9B chấm mù, mỗi cặp hỏi cả hai thứ tự, cũng cho hoà về độ tự nhiên (364 cặp so với 370).
+- Bản 4 bit kém bản int8 trung bình khoảng 0,4 điểm mỗi ô (tổng sáu ô kém 2,3), với file nhỏ bằng khoảng một nửa.
+- Tinh chỉnh theo int8 không giúp bản 10M: cộng sáu ô kém bản không tinh chỉnh 0,6 điểm, vì làm tròn int8 vốn gần như
+  không mất gì.
 
 ### Các cách train bản 10M đã thử
 
