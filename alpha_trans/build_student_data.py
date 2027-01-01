@@ -26,11 +26,11 @@ def good(s, h, tgt):
 if len(sys.argv) > 3 and sys.argv[3].startswith("extra:"):
     # build_student_data.py 8k envit5 extra:envit5x   adds the parts of another teacher-translated source set (more_dialogue.py) to the same folder:
     #   kd2_envi / kd2_vien  source -> the teacher's translation;   bt_vien / bt_envi  the teacher's translation -> the source (a natural target)
-    X = os.path.expanduser(f"~/mt/kd/{sys.argv[3][6:]}")
-    for d, tgt, back, btag in (("envi", "vi", "bt_vien", "en"), ("vien", "en", "bt_envi", "vi")):
+    xn, _, xt = sys.argv[3][6:].partition(":"); xt = xt or "2"; X = os.path.expanduser(f"~/mt/kd/{xn}")      # extra:deepseek:3 -> kd3_*, bt3_* (with 2: kd2_*, bt_*)
+    for d, tgt, back, btag in (("envi", "vi", "bt_vien" if xt == "2" else f"bt{xt}_vien", "en"), ("vien", "en", "bt_envi" if xt == "2" else f"bt{xt}_envi", "vi")):
         S = open(f"{X}/{d}.src", encoding="utf-8").read().splitlines(); H = open(f"{X}/{d}.hyp", encoding="utf-8").read().splitlines()
         P = [(s, h) for s, h in zip(S, H) if good(s, h, tgt)]; print(f"extra {d}: {len(S)} sources, {len(H)} translated, {len(P)} kept", flush=True)
-        write(f"kd2_{d}", P, tgt); write(back, [(h, s) for s, h in P], btag)
+        write(f"kd{xt}_{d}", P, tgt); write(back, [(h, s) for s, h in P], btag)
     print("EXTRA_DONE", O, flush=True); sys.exit()
 en = open(f"{D}/train.en", encoding="utf-8").read().splitlines(); vi = open(f"{D}/train.vi", encoding="utf-8").read().splitlines()
 conv = np.loadtxt(f"{D}/train.conv", dtype=np.int8); src = open(f"{D}/train.src").read().splitlines(); c = np.flatnonzero(conv == 1)
