@@ -58,6 +58,25 @@ def batches(parts, weights, max_tokens, seed, asr):
                 t = pad(T, max(map(len, T)))
                 yield pad(S, max(map(len, S))), t[:, :-1], t[:, 1:]
 
+def fq_w(w):
+    """Weights rounded to int8 with one scale per output row, as export_engine.py stores them; the gradient passes straight through."""
+    s = w.detach().abs().amax(1, keepdim=True).clamp(min=1e-8) / 127; return w + ((w / s).round().clamp(-127, 127) * s - w).detach()
+def fq_x(x):
+    """A layer's input rounded to int8 with one scale per token, as the engine does at run time."""
+    s = x.detach().abs().amax(-1, keepdim=True).clamp(min=1e-8) / 127; return x + ((x / s).round().clamp(-127, 127) * s - x).detach()
+class QLinear(torch.nn.Linear):
+    def forward(s, x): return F.linear(fq_x(x), fq_w(s.weight), s.bias)
+def make_qat(m):
+    """Switch a model to quantization-aware training: all linear layers, the embedding and the output layer (which shares it)."""
+    for x in m.modules():
+        if type(x) is torch.nn.Linear: x.__class__ = QLinear
+    def embed(ids, start=0): return m.drop(F.embedding(ids, fq_w(m.emb.weight), padding_idx=0) * m.scale + m.pe[start:start + ids.shape[1]])
+    def decode(tgt_in, mem, mask):
+        x = m.embed(tgt_in)
+        for l in m.dec: x = l(x, mem, mask, m.drop)
+        return F.linear(fq_x(m.dec_norm(x)), fq_w(m.emb.weight), m.out_bias)
+    m.embed, m.decode = embed, decode
+
 class Stream(torch.utils.data.IterableDataset):
     def __init__(s, *a, seed=0): s.a = a; s.seed = seed
     def __iter__(s):
@@ -93,6 +112,7 @@ def main():
     ap.add_argument("--ff", type=int, default=1024); ap.add_argument("--dec_ff", type=int, default=0, help="decoder FFN width, 0 = the same as --ff"); ap.add_argument("--heads", type=int, default=4); ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--smooth", type=float, default=0.1); ap.add_argument("--eval_min", type=float, default=10)
     ap.add_argument("--compile", type=int, default=0); ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--qat", type=int, default=0, help="1 = quantization-aware training: every matrix and its input pass through int8 the way the engine rounds them")
     ap.add_argument("--seed", type=int, default=0); ap.add_argument("--init", default=None); ap.add_argument("--device", default="cuda")
     a = ap.parse_args(); device = a.device; torch.manual_seed(0); folder = os.path.expanduser(a.data)
     torch.backends.cuda.matmul.allow_tf32 = True; torch.backends.cudnn.allow_tf32 = True
@@ -100,6 +120,7 @@ def main():
     assert sp.piece_to_id(">>vi<<") == VI_TAG and sp.piece_to_id(">>en<<") == EN_TAG
     model = MT(vocab=sp.get_piece_size(), d=a.d, heads=a.heads, ff=a.ff, enc=a.enc, dec=a.dec, dec_ff=a.dec_ff or a.ff, dropout=a.dropout).to(device)
     if a.init: model.load_state_dict(torch.load(a.init, map_location="cpu")["model"])
+    if a.qat: make_qat(model)
     print(f"{a.name}: {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M params, enc {a.enc} dec {a.dec} d {a.d}, vocab {sp.get_piece_size()}", flush=True)
     names, weights = zip(*[(x.split(":")[0], float(x.split(":")[1])) for x in a.parts.split(",")]); parts = [Part(folder, n, a.max_len) for n in names]
     for p, w in zip(parts, weights): print(f"  part {p.name}: {len(p.ok)} pairs x {w} -> {'vi' if p.tag == VI_TAG else 'en'}", flush=True)
