@@ -12,7 +12,7 @@ Dùng thử (trang tĩnh, không có backend): https://tubackkhoa.github.io/flas
 |---|---|---|---|---|
 | 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512 | 10,3 MB | mặc định |
 | 8,9M | 8,9M | encoder 6 lớp + decoder 2 lớp, d 256, FFN 1024 | 9,1 MB | tuỳ chọn |
-| 10M + DeepSeek | 10,0M | như bản 10M, thêm 600 nghìn câu do DeepSeek-flash dịch | 10,3 MB | tuỳ chọn, để so độ tự nhiên |
+| 10M + DeepSeek | 10,0M | như bản 10M; 627 nghìn câu đời thường lấy bản dịch của DeepSeek-flash thay cho EnViT5 | 10,3 MB | tuỳ chọn, để so độ tự nhiên |
 
 Cả ba dùng chung từ vựng SentencePiece 8k cho hai ngôn ngữ, một bảng embedding cho nguồn, đích và lớp ra, không dropout.
 Hướng dịch chọn bằng thẻ đầu câu nguồn (`>>vi<<`, `>>en<<`).
@@ -24,9 +24,9 @@ Mỗi ô: **en→vi greedy / vi→en beam 4**, đúng cách trang web đang ch�
 
 | Model | Tham số | Thoại phim (3.000 câu) | Câu lệnh nói, MASSIVE (2.393) | Thoại XNLI (1.302) | ms mỗi câu: greedy / beam 4 |
 |---|---|---|---|---|---|
-| **Alpha-Trans 10M** | 10,0M, 2 chiều | 25,22 / 27,75 | 28,84 / 31,22 | 45,09 / 34,70 | 3,0 / 6,8 |
+| **Alpha-Trans 10M** | 10,0M, 2 chiều | 25,21 / 27,38 | 29,67 / 30,98 | 45,47 / 35,15 | 3,0 / 6,9 |
 | Alpha-Trans 8,9M | 8,9M, 2 chiều | 24,89 / 26,77 | 28,43 / 30,54 | 44,32 / 34,07 | 2,6 / 6,8 |
-| Alpha-Trans 10M + DeepSeek | 10,0M, 2 chiều | 25,11 / 27,00 | 29,22 / 31,37 | 45,26 / 34,80 | 3,0 / 7,0 |
+| Alpha-Trans 10M + DeepSeek | 10,0M, 2 chiều | 25,20 / 27,57 | 29,99 / 31,13 | 45,70 / 34,66 | 3,0 / 7,0 |
 | OPUS-MT | khoảng 72M mỗi chiều | 28,47 / 33,38 (đã thấy bộ test) | 25,33 / 30,23 | 41,06 / 34,96 | 40,5 / 49,2 |
 | HPLT-v2 | 77M mỗi chiều | 21,49 / 25,79 | 31,21 / 36,94 | 50,26 / 36,38 | 46,7 / 48,7 |
 | EnViT5 (giáo viên) | 275M, 2 chiều | 28,83 / 33,41 | 30,99 / 37,83 | 45,02 / 39,26 | chạy GPU |
@@ -36,20 +36,31 @@ HPLT-v2 bằng CTranslate2 int8.
 
 Đọc bảng:
 
-- Alpha-Trans 10M nhỏ hơn OPUS-MT và HPLT-v2 khoảng 14–15 lần (tính cả hai chiều) và nhanh hơn khoảng 13–15 lần.
-- Trên thoại phim nó hơn HPLT-v2 3,7 / 2,0 điểm. Điểm của OPUS-MT ở cột này không so được: 84% câu của bộ test nằm
+- Alpha-Trans 10M nhỏ hơn OPUS-MT và HPLT-v2 khoảng 14–15 lần (tính cả hai chiều) và nhanh hơn khoảng 13–16 lần.
+- Trên thoại phim nó hơn HPLT-v2 3,7 / 1,6 điểm. Điểm của OPUS-MT ở cột này không so được: 84% câu của bộ test nằm
   trong dữ liệu OpenSubtitles mà OPUS-MT đã học.
-- Trên câu lệnh nói nó hơn OPUS-MT 3,5 / 1,0 điểm, kém HPLT-v2 2,4 / 5,7 điểm.
-- Chiều Việt→Anh là chỗ còn kém giáo viên nhiều nhất (3–7 điểm).
-- Phần DeepSeek-flash không làm tăng BLEU rõ rệt (hơn 0,1–0,4 ở hai bộ, kém 0,1–0,75 ở thoại phim). BLEU không đo độ
-  tự nhiên, nên bản này được để trên trang cho người dùng tự so.
+- Trên câu lệnh nói nó hơn OPUS-MT 4,3 / 0,8 điểm, kém HPLT-v2 1,5 / 6,0 điểm.
+- Chiều Việt→Anh là chỗ còn kém giáo viên nhiều nhất (4–7 điểm).
+- Bản có DeepSeek-flash và bản không có gần như ngang nhau (chênh từ -0,5 đến +0,3 điểm tuỳ ô). BLEU không đo độ tự
+  nhiên, nên cả hai được để trên trang cho người dùng tự so.
+- Bản 10M hơn bản 8,9M 0,3–1,2 điểm; bản 8,9M mới train 60.000 bước, bản 10M train 120.000 bước.
 
-### Thêm dữ liệu hội thoại đời thường giúp bao nhiêu
+### Các cách train bản 10M đã thử
+
+| Dữ liệu đời thường | Số bước | Thoại phim | MASSIVE | XNLI |
+|---|---|---|---|---|
+| không có (chỉ thoại phim) | 45.000 | 25,21 / 27,41 | 27,21 / 28,95 | 44,33 / 33,19 |
+| 3,2 triệu câu, EnViT5 dịch | 60.000 | 25,22 / 27,75 | 28,84 / 31,22 | 45,09 / 34,70 |
+| như trên, cộng thêm 600 nghìn câu DeepSeek (trộn hai giáo viên, trọng số gấp đôi) | 60.000 | 25,11 / 27,00 | 29,22 / 31,37 | 45,26 / 34,80 |
+| 3,2 triệu câu, EnViT5 dịch (**bản 10M trên trang**) | 120.000 | 25,21 / 27,38 | 29,67 / 30,98 | 45,47 / 35,15 |
+| cùng 3,2 triệu câu, 627 nghìn câu trong đó do DeepSeek dịch thay EnViT5 (**bản 10M + DeepSeek**) | 120.000 | 25,20 / 27,57 | 29,99 / 31,13 | 45,70 / 34,66 |
+
+Train dài gấp đôi chủ yếu giúp văn bản chung (PhoMT tăng khoảng 1 điểm mỗi chiều), còn trên hội thoại chỉ nhích nhẹ.
+
+### Bản 8,9M trước và sau khi thêm dữ liệu đời thường
 
 | Bản | Dữ liệu chưng cất | Thoại phim | MASSIVE | XNLI |
 |---|---|---|---|---|
-| 10M | chỉ thoại phim | 25,21 / 27,41 | 27,21 / 28,95 | 44,33 / 33,19 |
-| 10M | thêm 3,2 triệu câu đời thường | 25,22 / 27,75 | 28,84 / 31,22 | 45,09 / 34,70 |
 | 8,9M | chỉ thoại phim | 24,83 / 26,98 | 26,93 / 27,80 | 43,88 / 32,58 |
 | 8,9M | thêm 3,2 triệu câu đời thường | 24,89 / 26,77 | 28,43 / 30,54 | 44,32 / 34,07 |
 
@@ -73,9 +84,10 @@ trường hợp OPUS-MT nêu trên. Tatoeba không dùng làm test vì 99% câu 
    721 nghìn câu tiếng Việt (dữ liệu trò chuyện của dự án), cũng do EnViT5 dịch. Mỗi cặp dùng hai chiều: câu nguồn →
    bản dịch của giáo viên, và bản dịch → câu nguồn (đích là câu thật).
 4. `kd_llm.py`: tuỳ chọn, một LLM qua API làm giáo viên cho một phần (gom 25 câu mỗi request, luân phiên nhiều nhà
-   cung cấp, chạy tiếp được khi đứt).
+   cung cấp, chạy tiếp được khi đứt). Với `EXCLUDE=...`, `build_student_data.py` bỏ các câu đó khỏi phần EnViT5 để mỗi
+   câu chỉ có một giáo viên.
 5. `build_student_data.py`, `train_student.py`: ghép các phần và train học trò; 25% câu nguồn được đưa về dạng nhận
-   dạng giọng nói (chữ thường, không dấu câu). 60.000 bước, khoảng 1 giờ trên một GPU 24 GB.
+   dạng giọng nói (chữ thường, không dấu câu). 120.000 bước, khoảng 2 giờ trên một GPU 24 GB.
 
 ## Engine và trang web
 
