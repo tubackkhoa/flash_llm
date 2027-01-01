@@ -115,10 +115,10 @@ const speaking=()=>tts.pending>0||tts.busy||(tts.on&&tts.q.length>0)||!!(tts.ctx
 addEventListener("pointerdown",ttsAudio);addEventListener("keydown",ttsAudio);     // browsers allow sound only after a click or a key
 $("speak").onchange=()=>{if(!$("speak").checked)ttsStop()};
 async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a)}finally{if(save)tts.pending--}}
-async function translate(save,given,fdir){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";return}
+async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";return}
  const my=++seq;const j=await mt(text,fdir||dir,beam);if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
  if(save&&j.text){const lang=j.direction==="envi"?"vi":"en";say(j.text,lang);
-  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(j.text,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);
+  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);if(part)part.el=d;
   if($("src").value===text)$("src").value=""}   // a finished turn empties the box (unless the next one has already started)
  if(my!==seq)return;
  $("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
@@ -134,23 +134,33 @@ function micUI(){$("mic").textContent=listening?"■ Dừng":"🎤 Nói";$("mic"
  $("ml").textContent=listening?"đang nghe "+(micLang==="vi-VN"?"tiếng Việt":"tiếng Anh"):"";$("ml").classList.toggle("on",listening);srcTitle()}
 // The browser takes a second or more of silence before it calls an utterance finished, which is too slow for talking by
 // turns. So the page ends the utterance itself: when the words heard so far have not changed for QUIET ms, they are translated
-// at once. The recogniser is NOT restarted for that (a restart leaves a gap in which speech is lost): it keeps running, and
-// the words already translated are skipped by count (r.used) when its later results arrive.
-const QUIET=600,words=t=>t.split(/\\s+/).filter(Boolean);
+// at once. The recogniser is NOT restarted for that (a restart leaves a gap in which speech is lost): it keeps running. Every
+// utterance is followed by the number the browser gives it (r.seg): the words already translated are skipped by count inside
+// that utterance only, and when the browser's own final text for it arrives, it replaces the early text if the words differ.
+const QUIET=600,words=t=>t.split(/\\s+/).filter(Boolean),key=t=>words(t.toLowerCase().replace(/[^\\p{L}\\p{N}\\s]/gu,"")).join(" ");
 const SR_ERR={"network":"không kết nối được dịch vụ nhận dạng giọng nói của trình duyệt (Brave chặn dịch vụ này: hãy dùng Chrome, Edge hoặc Safari)","not-allowed":"trang chưa được phép dùng micro","service-not-allowed":"trình duyệt không cho dùng nhận dạng giọng nói","audio-capture":"không tìm thấy micro","language-not-supported":"trình duyệt không hỗ trợ ngôn ngữ này"};
 function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec()},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
- micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=true;r.interimResults=true;r.used=0;const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
+ micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=true;r.interimResults=true;r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
  $("ml").textContent="đang bật micro…";
- const commit=t=>{clearTimeout(r.quiet);if(r.done||!t)return;r.used+=words(t).length;clearTimeout(timer);$("src").value=t;go(true,t,d)};
+ const commit=(i,t)=>{clearTimeout(r.quiet);if(r.done||!t)return;const g=r.seg[i]??={n:0,parts:[]},part={text:t};g.n+=words(t).length;g.parts.push(part);
+  clearTimeout(timer);$("src").value=t;part.done=go(true,t,d,part)};
+ // The browser's final text of an utterance is better than the early text the page translated (whole-sentence context, and
+ // words it changed its mind about). If the words differ, that history entry is translated again and corrected in place.
+ const fix=async(part,t)=>{await part.done;if(!part.el)return;const j=await mt(t,d,beam);if(j.error||!j.text)return;part.text=t;
+  part.el.querySelector("small").textContent=t;part.el.querySelector("span").textContent=j.text;part.el.classList.add("fixed");if(part.el===$("hist").firstChild)$("out").textContent=j.text};
+ const final=(i,w)=>{const g=r.seg[i];if(g&&g.fin)return;clearTimeout(r.quiet);if(!g){commit(i,w.join(" "));if(r.seg[i])r.seg[i].fin=true;return}
+  g.fin=true;const rest=w.slice(g.n).join(" ");
+  if(g.parts.length===1&&key(w.slice(0,g.n).join(" "))!==key(g.parts[0].text))fix(g.parts[0],w.join(" "));else if(rest)commit(i,rest)};
  r.onstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
  r.onspeechstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name+" · có tiếng nói"};
  r.onspeechend=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
- r.onresult=e=>{if(r.done)return;let all=[],fin=false;
-  for(let i=0;i<e.results.length;i++){all=all.concat(words(e.results[i][0].transcript));if(i>=e.resultIndex&&e.results[i].isFinal)fin=true}
-  const text=all.slice(r.used).join(" ");if(!text)return;        // nothing new: the browser's own (late) end of an utterance already translated
-  if(fin){commit(text);return}
+ r.onresult=e=>{if(r.done)return;const R=e.results;
+  for(let i=e.resultIndex;i<R.length;i++)if(R[i].isFinal)final(i,words(R[i][0].transcript));
+  let p=0;while(p<R.length&&R[p].isFinal)p++;if(p>=R.length)return;       // what is still being said: every result that is not final yet, joined
+  let w=[];for(let i=p;i<R.length;i++)w=w.concat(words(R[i][0].transcript));
+  const g=r.seg[p],text=w.slice(g?g.n:0).join(" ");if(!text)return;
   $("src").value=text;if($("live").checked){clearTimeout(timer);timer=setTimeout(()=>go(false,undefined,d),150)}
-  clearTimeout(r.quiet);r.quiet=setTimeout(()=>commit(text),QUIET)};
+  clearTimeout(r.quiet);r.quiet=setTimeout(()=>commit(p,text),QUIET)};
  r.onerror=e=>{if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
   $("stat").textContent="Micro: "+(SR_ERR[e.error]||e.error)+".";listening=false;micUI()};
  r.onend=()=>{clearTimeout(r.quiet);if(listening&&rec===r)setTimeout(()=>{if(listening&&rec===r)startRec()},50)};
