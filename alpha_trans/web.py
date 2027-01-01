@@ -97,7 +97,7 @@ seg("dir","d",setDir);seg("beam","b",v=>beam=+v);
 const RATE=24000,tts={on:false,models:{},q:[],busy:false,job:0,ctx:null,at:0,src:[],pending:0};
 async function ttsInit(){const i=await ttsInfo();if(!i)return;
  const [ms,vs]=await Promise.all(["models","voices"].map(f=>fetch(i.base+"model/"+f+".json").then(r=>r.json())));
- const vi=ms.find(m=>(m.lang||"vi")==="vi"),en=ms.find(m=>m.lang==="en");
+ const best=l=>ms.filter(m=>(m.lang||"vi")===l).sort((a,b)=>b.download-a.download)[0],vi=best("vi"),en=best("en");     // the largest model of a language is its best voice (8 bit)
  if(vi)tts.models.vi={model:vi.id,voice:vi.voice||vs[0].id,style:[1,1,1]};if(en)tts.models.en={model:en.id,voice:en.voice,style:[1,0,1]};
  const first=tts.models.vi||tts.models.en;if(!first)return;
  const w=tts.w=new Worker(i.base+"worker.js",{type:"module"});w.onmessage=e=>ttsMsg(e.data);w.onerror=()=>{$("tts").hidden=true;ttsStop();tts.on=false};
