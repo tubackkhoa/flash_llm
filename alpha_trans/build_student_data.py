@@ -29,7 +29,8 @@ if len(sys.argv) > 3 and sys.argv[3].startswith("extra:"):
     xn, _, xt = sys.argv[3][6:].partition(":"); xt = xt or "2"; X = os.path.expanduser(f"~/mt/kd/{xn}")      # extra:deepseek:3 -> kd3_*, bt3_* (with 2: kd2_*, bt_*)
     for d, tgt, back, btag in (("envi", "vi", "bt_vien" if xt == "2" else f"bt{xt}_vien", "en"), ("vien", "en", "bt_envi" if xt == "2" else f"bt{xt}_envi", "vi")):
         S = open(f"{X}/{d}.src", encoding="utf-8").read().splitlines(); H = open(f"{X}/{d}.hyp", encoding="utf-8").read().splitlines()
-        P = [(s, h) for s, h in zip(S, H) if good(s, h, tgt)]; print(f"extra {d}: {len(S)} sources, {len(H)} translated, {len(P)} kept", flush=True)
+        skip = set(open(os.path.expanduser(f"~/mt/kd/{os.environ['EXCLUDE']}/{d}.src"), encoding="utf-8").read().splitlines()) if os.environ.get("EXCLUDE") else ()   # EXCLUDE=deepseek: leave out the sources another teacher set covers
+        P = [(s, h) for s, h in zip(S, H) if good(s, h, tgt) and s not in skip]; print(f"extra {d}: {len(S)} sources, {len(H)} translated, {len(P)} kept", flush=True)
         write(f"kd{xt}_{d}", P, tgt); write(back, [(h, s) for s, h in P], btag)
     print("EXTRA_DONE", O, flush=True); sys.exit()
 en = open(f"{D}/train.en", encoding="utf-8").read().splitlines(); vi = open(f"{D}/train.vi", encoding="utf-8").read().splitlines()
