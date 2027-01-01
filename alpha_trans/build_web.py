@@ -22,8 +22,8 @@ def main():
     a = ap.parse_args(); site = Path(a.site)
     models = []
     for d in sorted(p for p in (site / "models").glob("*") if (p / "vocab.json").exists()):
-        v = json.loads((d / "vocab.json").read_text(encoding="utf-8")); p = v["params_m"]
-        models.append({"id": d.name, "label": (f"{p:.1f}".replace(".", ",") if p < 10 else f"{p:.0f}") + "M", "dir": f"models/{d.name}/", "params_m": p,
+        v = json.loads((d / "vocab.json").read_text(encoding="utf-8")); p = v["params_m"]      # "label" in vocab.json: a name of your own for the switch
+        models.append({"id": d.name, "label": v.get("label") or (f"{p:.1f}".replace(".", ",") if p < 10 else f"{p:.0f}") + "M", "dir": f"models/{d.name}/", "params_m": p,
                        "mb": v.get("bytes", 0) / 1e6, "own": "model" in v, "onnx": (d / "encoder.onnx").exists()})
     if not models: sys.exit(f"{site}/models holds no model: run export_engine.py first")
     models.sort(key=lambda m: (m["id"] != a.default, m["params_m"])); own, onnx = any(m["own"] for m in models), any(m["onnx"] for m in models)
