@@ -17,15 +17,24 @@ def write(name, pairs, tag):
             for x in sp.encode(rows[c:c + 500_000], num_threads=16): ids.append(np.asarray(x, dtype=np.uint16)); off.append(off[-1] + len(x))
         np.concatenate(ids).tofile(f"{O}/{name}.{suffix}.ids"); np.asarray(off, dtype=np.int64).tofile(f"{O}/{name}.{suffix}.off")
     open(f"{O}/{name}.tag", "w").write(tag); print(f"{name}: {len(pairs)} pairs -> {tag} | {pairs[0][0][:50]!r} -> {pairs[0][1][:50]!r}", flush=True)
-en = open(f"{D}/train.en", encoding="utf-8").read().splitlines(); vi = open(f"{D}/train.vi", encoding="utf-8").read().splitlines()
-conv = np.loadtxt(f"{D}/train.conv", dtype=np.int8); src = open(f"{D}/train.src").read().splitlines(); c = np.flatnonzero(conv == 1)
-write("real_envi", [(en[i], vi[i]) for i in c], "vi"); write("real_vien", [(vi[i], en[i]) for i in c], "en")
 def good(s, h, tgt):
     ns, nh = len(s.split()), len(h.split())
     if nh == 0 or h == s: return False
     r = nh / ns
     if tgt == "vi": return 0.5 <= r <= 3.5 and (nh < 4 or bool(VI.search(h)))
     return 0.3 <= r <= 2.2 and not VI.search(h)
+if len(sys.argv) > 3 and sys.argv[3].startswith("extra:"):
+    # build_student_data.py 8k envit5 extra:envit5x   adds the parts of another teacher-translated source set (more_dialogue.py) to the same folder:
+    #   kd2_envi / kd2_vien  source -> the teacher's translation;   bt_vien / bt_envi  the teacher's translation -> the source (a natural target)
+    X = os.path.expanduser(f"~/mt/kd/{sys.argv[3][6:]}")
+    for d, tgt, back, btag in (("envi", "vi", "bt_vien", "en"), ("vien", "en", "bt_envi", "vi")):
+        S = open(f"{X}/{d}.src", encoding="utf-8").read().splitlines(); H = open(f"{X}/{d}.hyp", encoding="utf-8").read().splitlines()
+        P = [(s, h) for s, h in zip(S, H) if good(s, h, tgt)]; print(f"extra {d}: {len(S)} sources, {len(H)} translated, {len(P)} kept", flush=True)
+        write(f"kd2_{d}", P, tgt); write(back, [(h, s) for s, h in P], btag)
+    print("EXTRA_DONE", O, flush=True); sys.exit()
+en = open(f"{D}/train.en", encoding="utf-8").read().splitlines(); vi = open(f"{D}/train.vi", encoding="utf-8").read().splitlines()
+conv = np.loadtxt(f"{D}/train.conv", dtype=np.int8); src = open(f"{D}/train.src").read().splitlines(); c = np.flatnonzero(conv == 1)
+write("real_envi", [(en[i], vi[i]) for i in c], "vi"); write("real_vien", [(vi[i], en[i]) for i in c], "en")
 for d, tgt in (("envi", "vi"), ("vien", "en")):
     S = open(f"{K}/{d}.src", encoding="utf-8").read().splitlines(); H = open(f"{K}/{d}.hyp", encoding="utf-8").read().splitlines()
     P = [(s, h) for s, h in zip(S, H) if good(s, h, tgt)]       # zip: a teacher run still in progress gives a shorter .hyp

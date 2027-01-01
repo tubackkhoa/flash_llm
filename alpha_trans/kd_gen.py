@@ -5,6 +5,7 @@ Writes ~/mt/kd/<teacher>/<direction>.src (unique source sentences) and .hyp (the
 import os, sys, time, numpy as np, ctranslate2, sentencepiece as spm
 D = os.path.expanduser("~/mt/data"); B = os.path.expanduser("~/mt/base")
 teacher, direction = sys.argv[1:3]; name = teacher.split(":")[0] if ":" not in teacher else os.path.basename(teacher.split(":")[1].rstrip("/"))
+name = os.environ.get("KD_NAME", name)     # KD_NAME=envit5x: another set of sources (more_dialogue.py), its .src files already there
 K = os.path.expanduser(f"~/mt/kd/{name}"); os.makedirs(K, exist_ok=True)
 lang = "en" if direction == "envi" else "vi"; beam = int(os.environ.get("BEAM", "4")); limit = int(os.environ.get("LIMIT", "0"))
 srcf, hypf = f"{K}/{direction}.src", f"{K}/{direction}.hyp" + (".test" if limit else "")
