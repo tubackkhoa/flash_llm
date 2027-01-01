@@ -22,3 +22,5 @@ checkpoints/
 dataset/vi_*/
 engine/libdora.dylib
 engine/dora_web_native
+# Alpha-Trans engine builds (sh alpha_trans/engine/build.sh)
+alpha_trans/engine/build/

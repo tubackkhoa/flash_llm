@@ -1,0 +1,214 @@
+"""Web page to try Alpha-Trans (EN<->VI) on a CPU: a CTranslate2 model folder from ct2_mt.py, Python's own http.server.
+
+    python alpha_trans/web.py out/alpha_trans_42m_ct2                 # http://127.0.0.1:7861
+    python alpha_trans/web.py out/alpha_trans_42m_ct2 --threads 1     # one core, as on a cheap device
+
+Finished translations are spoken by Flash-TTS, which runs in the browser: --tts is its built page (chotu-tts/out/web, made
+by scripts/build_web.sh there). Without that folder the page only shows text.
+"""
+import argparse, json, mimetypes, os, re, time
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ctranslate2, sentencepiece as spm
+
+VI_CHARS = set("ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ")
+SPLIT = re.compile(r"(?<=[.!?…])\s+|\n+")
+WORDS = re.compile(r"[^\w\s']|_")
+
+class Translator:
+    def __init__(s, folder, threads):
+        s.sp = spm.SentencePieceProcessor(model_file=os.path.join(folder, "spm.model"))
+        s.tr = ctranslate2.Translator(folder, device="cpu", inter_threads=1, intra_threads=threads)
+        p = [s.sp.id_to_piece(i) for i in range(6)]; s.eos, s.tags, s.special = p[3], {"envi": p[4], "vien": p[5]}, set(p)
+        s.name, s.threads = os.path.basename(os.path.normpath(folder)), threads
+        lid = os.path.join(folder, "lid.json"); s.lid = json.load(open(lid, encoding="utf-8")) if os.path.exists(lid) else None      # make_lid.py
+        s.size_mb = sum(os.path.getsize(os.path.join(folder, f)) for f in os.listdir(folder)) / 1e6
+    def language(s, text):
+        """vi or en. Word frequencies from the dialogue data decide (this also gets Vietnamese with no accented letter, like
+        "con ma"); without lid.json, any Vietnamese accented letter means Vietnamese."""
+        w = WORDS.sub(" ", text.lower()).split()
+        if not s.lid or not w: return "vi" if any(c in VI_CHARS for c in text.lower()) else "en"
+        v, e = s.lid["vi"], s.lid["en"]
+        return "vi" if sum(v["words"].get(x, v["floor"]) - e["words"].get(x, e["floor"]) for x in w) > 0 else "en"
+    def translate(s, text, direction="auto", beam=1):
+        if direction not in s.tags: direction = "vien" if s.language(text) == "vi" else "envi"
+        parts = [x.strip() for x in SPLIT.split(text) if x.strip()]
+        if not parts: return {"text": "", "direction": direction, "ms": 0, "tokens": 0}
+        src = [[s.tags[direction]] + s.sp.encode(x, out_type=str)[:200] + [s.eos] for x in parts]
+        t = time.perf_counter(); res = s.tr.translate_batch(src, beam_size=beam, max_decoding_length=200, repetition_penalty=1.0); ms = (time.perf_counter() - t) * 1000
+        out = [s.sp.decode_pieces([q for q in r.hypotheses[0] if q not in s.special]) for r in res]
+        return {"text": "\n".join(out) if "\n" in text else " ".join(out), "direction": direction, "ms": round(ms, 1),
+                "tokens": sum(len(r.hypotheses[0]) for r in res), "sentences": len(parts)}
+
+PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alpha-Trans</title><style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#1c2330;--mut:#6b7686;--line:#d9dee6;--acc:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e6e9ee;--mut:#8b95a5;--line:#2c3340;--acc:#6ea0ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 2px}.sub{color:var(--mut);font-size:13px;margin-bottom:16px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--card);color:var(--fg);padding:7px 12px;font:inherit;font-size:14px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--acc);color:#fff}
+label.chk{font-size:14px;color:var(--mut);display:flex;gap:6px;align-items:center}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:720px){.grid{grid-template-columns:1fr}}
+.pane{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:220px;display:flex;flex-direction:column}
+.pane h2{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}
+textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;resize:vertical;background:transparent;color:inherit;font:inherit;min-height:170px}
+#out{flex:1;white-space:pre-wrap;font-size:17px}.stat{color:var(--mut);font-size:13px;margin-top:8px;min-height:20px}
+.ex{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}.ex button{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
+.mic{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
+.mic.rec{background:#dc2626;border-color:#dc2626;color:#fff;animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.65}}
+.chip{font-size:14px;color:var(--mut)}.chip.on{font-weight:600;color:var(--acc)}
+.seg.big button{padding:10px 20px;font-size:16px;font-weight:600}.bar.top .mic{padding:10px 18px;font-size:16px}
+#tts:not([hidden]){display:contents}
+.hist{margin-top:18px;font-size:14px}.hist div{padding:7px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;cursor:pointer;font-size:14px;padding:0 6px}
+</style></head><body><main>
+<h1>Alpha-Trans</h1><div class="sub" id="info"></div>
+<div class="bar top"><div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
+<button class="mic" id="mic">🎤 Nói</button><span class="chip" id="ml"></span></div>
+<div class="bar"><div class="seg" id="beam"><button data-b="1" class="on">Greedy</button><button data-b="4">Beam 4</button></div>
+<label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
+<label class="chk"><input type="checkbox" id="auto" checked> Tự dịch sau 1 giây ngừng gõ</label>
+<span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> 🔊 Đọc bản dịch</label>
+<label class="chk" title="Không đeo tai nghe thì micro tạm nghỉ trong lúc loa đang đọc, để không nghe lại chính nó"><input type="checkbox" id="phones"> Đeo tai nghe (nghe và nói cùng lúc)</label></span>
+</div>
+<div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" placeholder="Gõ câu cần dịch… Enter để sang câu mới (Shift+Enter để xuống dòng)" autofocus></textarea></div>
+<div class="pane"><h2 id="tl">Bản dịch</h2><div id="out"></div><div class="stat" id="stat"></div></div></div>
+<div class="ex" id="ex"></div><div class="hist" id="hist"></div></main><script>
+const $=id=>document.getElementById(id);let dir="envi",beam=1,timer=null,seq=0;
+/*BACKEND*/
+const mt=(text,direction,beam)=>fetch("/translate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,direction,beam})}).then(r=>r.json()).catch(e=>({error:e.message}));
+const ttsInfo=()=>fetch("/tts").then(r=>r.ok?r.json():null).catch(()=>null);
+fetch("/info").then(r=>r.json()).then(j=>{$("info").textContent=j.name+" · "+j.size_mb+" MB · "+j.compute_type+" · CPU "+j.threads+" luồng · CTranslate2 "+j.ct2});
+/*END*/
+const EX=["How was your day? You look a little tired.","Can you remind me to call my mom at seven tonight?","I don't think that's a good idea, but let's try it anyway.","Hôm nay con đi học có vui không?","Anh ơi, cho em hỏi đường ra bến xe với ạ.","Trời sắp mưa rồi, nhớ mang áo mưa theo nhé."];
+EX.forEach(t=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{setDir(/[à-ỹđ]/i.test(t)?"vien":"envi");$("src").value=t;go(true)};$("ex").appendChild(b)});
+function seg(id,key,set){$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{$(id).querySelectorAll("button").forEach(x=>x.classList.remove("on"));b.classList.add("on");set(b.dataset[key]);go(false)})}
+// The direction is chosen by hand: it says what to translate from, and which language the microphone listens for.
+function setDir(v){dir=v;$("dir").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.d===v));
+ const l=v==="envi"?"en-US":"vi-VN";if(l!==micLang){micLang=l;if(listening&&rec){try{rec.stop()}catch(err){}}}micUI()}      // onend starts it again in the new language
+seg("dir","d",setDir);seg("beam","b",v=>beam=+v);
+// Speech: Flash-TTS in a worker, one model per language. Finished translations wait in line and are read one after another.
+const RATE=24000,tts={on:false,models:{},q:[],busy:false,job:0,ctx:null,at:0,src:[],pending:0};
+async function ttsInit(){const i=await ttsInfo();if(!i)return;
+ const [ms,vs]=await Promise.all(["models","voices"].map(f=>fetch(i.base+"model/"+f+".json").then(r=>r.json())));
+ const vi=ms.find(m=>(m.lang||"vi")==="vi"),en=ms.find(m=>m.lang==="en");
+ if(vi)tts.models.vi={model:vi.id,voice:vi.voice||vs[0].id,style:[1,1,1]};if(en)tts.models.en={model:en.id,voice:en.voice,style:[1,0,1]};
+ const first=tts.models.vi||tts.models.en;if(!first)return;
+ const w=tts.w=new Worker(i.base+"worker.js",{type:"module"});w.onmessage=e=>ttsMsg(e.data);w.onerror=()=>{$("tts").hidden=true;ttsStop();tts.on=false};
+ w.postMessage({type:"init",model:first.model,voice:first.voice})}
+function ttsMsg(m){if(m.type==="ready"){tts.on=true;$("tts").hidden=false;if(tts.models.en&&tts.models.vi)tts.w.postMessage({type:"model",model:tts.models.en.model,voice:tts.models.en.voice});ttsNext();return}
+ if(m.type==="error"){console.warn("TTS",m.message);if(tts.busy){tts.busy=false;ttsNext()}return}
+ if(m.job!==tts.job)return;
+ if(m.type==="audio"){const c=tts.ctx,b=c.createBuffer(1,m.audio.length,RATE);b.copyToChannel(m.audio,0);const n=c.createBufferSource();n.buffer=b;n.connect(c.destination);
+  if(tts.at<c.currentTime+.01)tts.at=Math.ceil((c.currentTime+.05)*RATE)/RATE;n.start(tts.at);tts.at+=b.duration;tts.src.push(n);n.onended=()=>{tts.src=tts.src.filter(x=>x!==n)}}
+ if(m.type==="done"){tts.busy=false;if(m.first!=null)$("stat").textContent=$("stat").textContent.replace(/ · giọng đọc.*$/,"")+" · giọng đọc sau "+Math.round(m.first)+" ms";
+  tts.at+=.25;ttsNext()}}
+function ttsNext(){if(!tts.on||tts.busy||!tts.q.length)return;const {text,lang}=tts.q.shift();tts.busy=true;tts.w.postMessage({type:"speak",job:++tts.job,text,...tts.models[lang]})}
+// iPhones silence Web Audio when the ring switch is off unless the page says what it plays; "playback" alone would block the microphone.
+function ttsAudio(){if(tts.w&&navigator.audioSession)navigator.audioSession.type=listening?"play-and-record":"playback";if(tts.w)(tts.ctx??=new AudioContext({sampleRate:RATE})).resume()}
+function say(text,lang,force){if(!tts.w||!tts.models[lang]||!text.trim()||!(force||$("speak").checked))return;ttsAudio();tts.q.push({text,lang});ttsNext();
+ if(listening&&!$("phones").checked&&rec&&!rec.done){rec.done=true;try{rec.abort()}catch(err){}}}     // onend waits for the reading to finish
+function ttsStop(){tts.q=[];tts.busy=false;tts.job++;if(tts.w)tts.w.postMessage({type:"stop",job:tts.job});for(const n of tts.src)try{n.stop()}catch(err){}tts.src=[];tts.at=0}
+const speaking=()=>tts.pending>0||tts.busy||(tts.on&&tts.q.length>0)||!!(tts.ctx&&tts.at>tts.ctx.currentTime);
+addEventListener("pointerdown",ttsAudio);addEventListener("keydown",ttsAudio);     // browsers allow sound only after a click or a key
+$("speak").onchange=()=>{if(!$("speak").checked)ttsStop()};
+async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a)}finally{if(save)tts.pending--}}
+async function translate(save,given,fdir){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";return}
+ const my=++seq;const j=await mt(text,fdir||dir,beam);if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
+ if(save&&j.text){const lang=j.direction==="envi"?"vi":"en";say(j.text,lang);
+  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(j.text,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);
+  if($("src").value===text)$("src").value=""}   // a finished turn empties the box (unless the next one has already started)
+ if(my!==seq)return;
+ $("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
+ $("stat").textContent=j.ms+" ms · "+j.tokens+" token"+(j.ms>0?" · "+Math.round(j.tokens/j.ms*1000)+" token/giây":"")+(j.sentences>1?" · "+j.sentences+" câu":"")}
+// The titles of the two boxes follow the chosen direction.
+function srcTitle(){const e=dir==="envi";$("sl").textContent=e?"Tiếng Anh":"Tiếng Việt";$("tl").textContent="Bản dịch · "+(e?"tiếng Việt":"tiếng Anh")}
+// Microphone: the browser's own speech recognition. It keeps listening (and is restarted when the browser ends it after a pause)
+// until the button is pressed again. The words appear as they are heard; the translation is made once per finished utterance.
+// The browser's recogniser has to be given one language: it listens for the source language of the chosen direction, and
+// changing the direction while it is on restarts it in the other language.
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,listening=false,micLang="en-US";
+function micUI(){$("mic").textContent=listening?"■ Dừng":"🎤 Nói";$("mic").classList.toggle("rec",listening);
+ $("ml").textContent=listening?"đang nghe "+(micLang==="vi-VN"?"tiếng Việt":"tiếng Anh"):"";$("ml").classList.toggle("on",listening);srcTitle()}
+// The browser takes a second or more of silence before it calls an utterance finished, which is too slow for talking by
+// turns. So the page ends the utterance itself: when the words heard so far have not changed for QUIET ms, they are translated
+// at once. The recogniser is NOT restarted for that (a restart leaves a gap in which speech is lost): it keeps running, and
+// the words already translated are skipped by count (r.used) when its later results arrive.
+const QUIET=600,words=t=>t.split(/\\s+/).filter(Boolean);
+const SR_ERR={"network":"không kết nối được dịch vụ nhận dạng giọng nói của trình duyệt (Brave chặn dịch vụ này: hãy dùng Chrome, Edge hoặc Safari)","not-allowed":"trang chưa được phép dùng micro","service-not-allowed":"trình duyệt không cho dùng nhận dạng giọng nói","audio-capture":"không tìm thấy micro","language-not-supported":"trình duyệt không hỗ trợ ngôn ngữ này"};
+function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec()},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
+ micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=true;r.interimResults=true;r.used=0;const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
+ $("ml").textContent="đang bật micro…";
+ const commit=t=>{clearTimeout(r.quiet);if(r.done||!t)return;r.used+=words(t).length;clearTimeout(timer);$("src").value=t;go(true,t,d)};
+ r.onstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
+ r.onspeechstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name+" · có tiếng nói"};
+ r.onspeechend=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
+ r.onresult=e=>{if(r.done)return;let all=[],fin=false;
+  for(let i=0;i<e.results.length;i++){all=all.concat(words(e.results[i][0].transcript));if(i>=e.resultIndex&&e.results[i].isFinal)fin=true}
+  const text=all.slice(r.used).join(" ");if(!text)return;        // nothing new: the browser's own (late) end of an utterance already translated
+  if(fin){commit(text);return}
+  $("src").value=text;if($("live").checked){clearTimeout(timer);timer=setTimeout(()=>go(false,undefined,d),150)}
+  clearTimeout(r.quiet);r.quiet=setTimeout(()=>commit(text),QUIET)};
+ r.onerror=e=>{if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
+  $("stat").textContent="Micro: "+(SR_ERR[e.error]||e.error)+".";listening=false;micUI()};
+ r.onend=()=>{clearTimeout(r.quiet);if(listening&&rec===r)setTimeout(()=>{if(listening&&rec===r)startRec()},50)};
+ if(navigator.audioSession)navigator.audioSession.type="play-and-record";try{r.start()}catch(err){$("stat").textContent="Micro: không bật được ("+err.message+"), đang thử lại…";setTimeout(()=>{if(listening&&rec===r)startRec()},300)}}
+function stopRec(){clearTimeout(tts.wait);if(rec){clearTimeout(rec.quiet);rec.onend=null;try{rec.stop()}catch(err){}}}
+$("mic").onclick=()=>{if(!SR){$("stat").textContent="Trình duyệt này không có nhận dạng giọng nói. Hãy dùng Chrome, Edge hoặc Safari.";return}
+ listening=!listening;micUI();if(listening)startRec();else stopRec()};
+micUI();
+// Typing: the sentence is translated once, when it is finished: on Enter, or by itself after a 1 second pause (saved to the
+// history, box emptied). "Xem trước" also shows a translation of the unfinished text, which can change as more is typed.
+let idle=null;
+$("src").addEventListener("input",()=>{clearTimeout(idle);idle=setTimeout(()=>{if($("auto").checked&&$("src").value.trim())go(true)},1000);
+ if(!$("live").checked)return;clearTimeout(timer);timer=setTimeout(()=>go(false),250)});
+$("src").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();clearTimeout(idle);clearTimeout(timer);go(true)}});
+ttsInit();
+</script></body></html>"""
+
+def tts_folder(site):
+    """The current release folder inside a built Flash-TTS page, or None. Read on every request, so a new build is picked up."""
+    try: d = Path(site) / json.loads((Path(site) / "version.json").read_text()); return d if (d / "worker.js").exists() else None
+    except (OSError, ValueError): return None
+
+def make_handler(T, site=""):
+    class H(BaseHTTPRequestHandler):
+        def send(s, code, body, ctype):
+            b = body if isinstance(body, bytes) else body.encode("utf-8")
+            s.send_response(code); s.send_header("Content-Type", ctype if isinstance(body, bytes) else ctype + "; charset=utf-8")
+            s.send_header("Content-Length", str(len(b))); s.send_header("Cache-Control", "no-store"); s.end_headers(); s.wfile.write(b)
+        def do_GET(s):
+            if s.path == "/": s.send(200, PAGE, "text/html")
+            elif s.path == "/info": s.send(200, json.dumps({"name": T.name, "size_mb": round(T.size_mb, 1), "threads": T.threads, "compute_type": T.tr.compute_type, "ct2": ctranslate2.__version__}), "application/json")
+            elif s.path == "/tts" and (d := tts_folder(site)): s.send(200, json.dumps({"base": f"/tts/{d.name}/"}), "application/json")
+            elif s.path.startswith("/tts/"):
+                root = Path(site).resolve(); f = (root / s.path[5:].split("?")[0]).resolve()
+                if site and f.is_relative_to(root) and f.is_file():
+                    kind = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm"}.get(f.suffix) or mimetypes.guess_type(f.name)[0]
+                    s.send(200, f.read_bytes(), kind or "application/octet-stream")
+                else: s.send(404, "not found", "text/plain")
+            else: s.send(404, "not found", "text/plain")
+        def do_POST(s):
+            if s.path != "/translate": return s.send(404, "not found", "text/plain")
+            try:
+                q = json.loads(s.rfile.read(min(int(s.headers.get("Content-Length", 0)), 200_000)))
+                r = T.translate(str(q.get("text", ""))[:20_000], q.get("direction", "auto"), 4 if q.get("beam") == 4 else 1)
+                s.send(200, json.dumps(r, ensure_ascii=False), "application/json")
+            except Exception as e:
+                s.send(400, json.dumps({"error": str(e)}), "application/json")
+        def log_message(s, *a): pass
+    return H
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("folder"); ap.add_argument("--host", default="127.0.0.1"); ap.add_argument("--port", type=int, default=7861)
+    ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--tts", default=str(Path(__file__).resolve().parents[2] / "chotu-tts/out/web"), help='built Flash-TTS page; "" = no speech')
+    a = ap.parse_args(); T = Translator(a.folder, a.threads)
+    print(f"Alpha-Trans {T.name} ({T.size_mb:.1f} MB, {T.tr.compute_type}, {a.threads} threads): http://{a.host}:{a.port}", flush=True)
+    ThreadingHTTPServer((a.host, a.port), make_handler(T, a.tts)).serve_forever()
+
+if __name__ == "__main__":
+    main()
