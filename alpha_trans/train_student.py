@@ -90,7 +90,7 @@ def main():
     ap.add_argument("--max_tokens", type=int, default=36000); ap.add_argument("--max_len", type=int, default=96)
     ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--warmup", type=int, default=3000)
     ap.add_argument("--enc", type=int, default=6); ap.add_argument("--dec", type=int, default=2); ap.add_argument("--d", type=int, default=256)
-    ap.add_argument("--ff", type=int, default=1024); ap.add_argument("--heads", type=int, default=4); ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--ff", type=int, default=1024); ap.add_argument("--dec_ff", type=int, default=0, help="decoder FFN width, 0 = the same as --ff"); ap.add_argument("--heads", type=int, default=4); ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--smooth", type=float, default=0.1); ap.add_argument("--eval_min", type=float, default=10)
     ap.add_argument("--compile", type=int, default=0); ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--seed", type=int, default=0); ap.add_argument("--init", default=None); ap.add_argument("--device", default="cuda")
@@ -98,7 +98,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True; torch.backends.cudnn.allow_tf32 = True
     sp = spm.SentencePieceProcessor(model_file=f"{folder}/spm.model")
     assert sp.piece_to_id(">>vi<<") == VI_TAG and sp.piece_to_id(">>en<<") == EN_TAG
-    model = MT(vocab=sp.get_piece_size(), d=a.d, heads=a.heads, ff=a.ff, enc=a.enc, dec=a.dec, dec_ff=a.ff, dropout=a.dropout).to(device)
+    model = MT(vocab=sp.get_piece_size(), d=a.d, heads=a.heads, ff=a.ff, enc=a.enc, dec=a.dec, dec_ff=a.dec_ff or a.ff, dropout=a.dropout).to(device)
     if a.init: model.load_state_dict(torch.load(a.init, map_location="cpu")["model"])
     print(f"{a.name}: {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M params, enc {a.enc} dec {a.dec} d {a.d}, vocab {sp.get_piece_size()}", flush=True)
     names, weights = zip(*[(x.split(":")[0], float(x.split(":")[1])) for x in a.parts.split(",")]); parts = [Part(folder, n, a.max_len) for n in names]
