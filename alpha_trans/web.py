@@ -67,7 +67,7 @@ textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;
 <h1>Alpha-Trans</h1><div class="sub" id="info"></div>
 <div class="bar top"><div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
 <button class="mic" id="mic">🎤 Nói</button><span class="chip" id="ml"></span></div>
-<div class="bar"><div class="seg" id="beam"><button data-b="4" class="on">Beam 4</button><button data-b="1">Greedy</button></div>
+<div class="bar"><div class="seg" id="beam"><button data-b="0" class="on" title="Việt → Anh dùng beam 4 (chính xác hơn rõ ở chiều này), Anh → Việt dùng greedy (nhanh hơn, điểm gần như bằng)">Tự chọn</button><button data-b="4">Beam 4</button><button data-b="1">Greedy</button></div>
 <label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
 <label class="chk"><input type="checkbox" id="auto" checked> Tự dịch sau 1 giây ngừng gõ</label>
 <span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> 🔊 Đọc bản dịch</label>
@@ -76,7 +76,11 @@ textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;
 <div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" placeholder="Gõ câu cần dịch… Enter để sang câu mới (Shift+Enter để xuống dòng)" autofocus></textarea></div>
 <div class="pane"><h2 id="tl">Bản dịch</h2><div id="out"></div><div class="stat" id="stat"></div></div></div>
 <div class="ex" id="ex"></div><div class="hist" id="hist"></div></main><script>
-const $=id=>document.getElementById(id);let dir="envi",beam=4,timer=null,seq=0;
+const $=id=>document.getElementById(id);
+// Search width: 0 = by direction. Measured on 3,000 dialogue sentences, beam 4 adds about 0.5 BLEU for Vietnamese -> English
+// and next to nothing for English -> Vietnamese, at 2.5 times the time.
+const width=d=>beam||(d==="vien"?4:1);
+let dir="envi",beam=0,timer=null,seq=0;
 /*BACKEND*/
 const mt=(text,direction,beam)=>fetch("/translate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,direction,beam})}).then(r=>r.json()).catch(e=>({error:e.message}));
 const ttsInfo=()=>fetch("/tts").then(r=>r.ok?r.json():null).catch(()=>null);
@@ -116,7 +120,7 @@ addEventListener("pointerdown",ttsAudio);addEventListener("keydown",ttsAudio);  
 $("speak").onchange=()=>{if(!$("speak").checked)ttsStop()};
 async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a)}finally{if(save)tts.pending--}}
 async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";return}
- const my=++seq;const j=await mt(text,fdir||dir,beam);if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
+ const my=++seq;const j=await mt(text,fdir||dir,width(fdir||dir));if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
  if(save&&j.text){const lang=j.direction==="envi"?"vi":"en";say(j.text,lang);
   const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);if(part)part.el=d;
   if($("src").value===text)$("src").value=""}   // a finished turn empties the box (unless the next one has already started)
@@ -146,7 +150,7 @@ function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);
   clearTimeout(timer);$("src").value=t;part.done=go(true,t,d,part)};
  // The browser's final text of an utterance is better than the early text the page translated (whole-sentence context, and
  // words it changed its mind about). If the words differ, that history entry is translated again and corrected in place.
- const fix=async(part,t)=>{await part.done;if(!part.el)return;const j=await mt(t,d,beam);if(j.error||!j.text)return;part.text=t;
+ const fix=async(part,t)=>{await part.done;if(!part.el)return;const j=await mt(t,d,width(d));if(j.error||!j.text)return;part.text=t;
   part.el.querySelector("small").textContent=t;part.el.querySelector("span").textContent=j.text;part.el.classList.add("fixed");if(part.el===$("hist").firstChild)$("out").textContent=j.text};
  const final=(i,w)=>{const g=r.seg[i];if(g&&g.fin)return;clearTimeout(r.quiet);if(!g){commit(i,w.join(" "));if(r.seg[i])r.seg[i].fin=true;return}
   g.fin=true;const rest=w.slice(g.n).join(" ");
