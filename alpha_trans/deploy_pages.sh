@@ -7,7 +7,7 @@ set -e
 SITE=$(cd "$1" && pwd); REPO=$(cd "$(dirname "$0")/.." && pwd); URL=$(git -C "$REPO" remote get-url origin); TMP=$(mktemp -d)
 cp -R "$SITE"/. "$TMP"/; touch "$TMP/.nojekyll"; cd "$TMP"
 git init -q -b gh-pages; git config user.name "$(git -C "$REPO" config user.name)"; git config user.email "$(git -C "$REPO" config user.email)"
-git add -A; git commit -q -m "Alpha-Trans static page: $(python3 -c "import json;v=json.load(open('model/vocab.json'));print(f\"{v['params_m']}M model, step {v['step']}\")")
+git add -A; git commit -q -m "Alpha-Trans static page: $(python3 -c "import json;print('models ' + ', '.join(m['label'] for m in json.load(open('models/index.json'))))")
 
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
 if [ "$2" = "--replace" ]; then git push -q --force "$URL" gh-pages; else git push -q "$URL" gh-pages; fi
