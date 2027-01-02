@@ -73,7 +73,8 @@ label.chk{display:flex;gap:8px;align-items:center;min-height:24px}label.chk inpu
 .hhead button{border:0;background:none;color:var(--acc);font-size:13px;padding:4px}
 .hist{font-size:15px}.hist div{padding:9px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;padding:0 6px}
 .tw{overflow-x:auto}table{border-collapse:collapse;margin:8px 0;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
-th:first-child,td:first-child{text-align:left}th{font-size:12px;color:var(--mut);font-weight:600}tr.me td{font-weight:600}details p{color:var(--mut);margin:8px 0}
+th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}.cmp .tw+p+.tw td,.cmp .tw+p+.tw th{text-align:left;white-space:normal;vertical-align:top}th{font-size:12px;color:var(--mut);font-weight:600}tr.me td{font-weight:600}details p{color:var(--mut);margin:8px 0}
+@media(max-width:500px){details{padding:0 10px}th,td{padding:6px 3px;font-size:12px}}
 </style></head><body><main>
 <h1>Alpha-Trans</h1><p class="tag">Dịch hội thoại Anh ↔ Việt ngay trên máy của bạn</p>
 <div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
@@ -92,24 +93,20 @@ th:first-child,td:first-child{text-align:left}th{font-size:12px;color:var(--mut)
 </div></details>
 <div class="hhead" id="hh" hidden><span>Lịch sử</span><button id="hclear">Xoá hết</button></div><div class="hist" id="hist"></div>
 <details class="cmp"><summary>5,8 MB, khoảng 2 ms mỗi câu: so với các model khác</summary>
-<p>Alpha-Trans là một model dịch cả hai chiều: 10M tham số lưu 4 bit, file 5,8 MB. OPUS-MT và HPLT-v2 cần hai model, mỗi chiều một cái,
-tổng khoảng 145–155M tham số (nhiều gấp khoảng 15 lần) và chậm hơn trên 20 lần mỗi câu.</p>
-<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Lệnh nói</th><th>Hội thoại</th><th>Thoại phim</th><th>ms/câu</th></tr>
-<tr class="me"><td>Alpha-Trans</td><td>10M, 4 bit</td><td>36,16 / 34,42</td><td>44,61 / 34,56</td><td>24,95 / 27,56</td><td>1,8</td></tr>
-<tr><td>OPUS-MT</td><td>2 × 72M</td><td>31,70 / 30,74</td><td>41,06 / 34,96</td><td>28,47 / 33,38 *</td><td>40,5</td></tr>
-<tr><td>HPLT-v2</td><td>2 × 77M</td><td>38,62 / 37,27</td><td>50,26 / 36,38</td><td>21,49 / 25,79</td><td>46,7</td></tr>
-<tr><td>EnViT5 (giáo viên)</td><td>275M</td><td>38,87 / 38,15</td><td>45,02 / 39,26</td><td>28,83 / 33,41</td><td>GPU</td></tr></table></div>
-<p>Mỗi ô là điểm BLEU chiều Anh → Việt / Việt → Anh, cao hơn là sát bản dịch của người hơn. Ba bộ test: 2.393 câu lệnh nói với trợ lý (MASSIVE),
-1.302 câu hội thoại điện thoại và trực tiếp (XNLI), 3.000 câu thoại phim. Tốc độ đo trên CPU Apple M1, một luồng, bản native, giải mã greedy; trong trình duyệt chậm hơn một chút.</p>
-<p>Chỗ hơn: Anh → Việt cao hơn OPUS-MT 3,5–4,5 điểm trên hai bộ hội thoại; Việt → Anh hơn nó 3,7 điểm ở lệnh nói và gần bằng ở hội thoại. Chỗ kém: HPLT-v2 và EnViT5 cao hơn trên lệnh nói và hội thoại.</p>
-<p>* OPUS-MT được train bằng phụ đề phim có chứa 84% số câu của bộ thoại phim này, nên điểm của nó ở cột đó không so được.</p>
-<p><b>So với model một khối dịch nhiều chiều</b> (3.000 câu thoại phim, greedy; cách chấm khác bảng trên, có phân biệt hoa thường và dấu câu):</p>
-<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Thoại phim</th></tr>
-<tr class="me"><td>Alpha-Trans</td><td>10M, 4 bit</td><td>26,29 / 29,20</td></tr>
-<tr><td>NLLB-200 distilled 600M</td><td>615M</td><td>24,54 / 30,20</td></tr>
-<tr><td>Hy-MT3 7B (LLM, cần GPU)</td><td>7B</td><td>23,35 / 25,40</td></tr></table></div>
-<p>Thoại phim là loại câu Alpha-Trans được train nhiều nhất, còn NLLB và Hy-MT là model đa năng, nên bảng này nghiêng về Alpha-Trans.</p>
-<p>Chiều Việt → Anh thấp hơn chiều kia có thể do dữ liệu (giả thuyết, chưa kiểm chứng): câu tiếng Việt đời thường chỉ có 721 nghìn so với 2,5 triệu câu tiếng Anh, và phần lớn cặp Việt → Anh còn lại có câu nguồn do máy dịch ra.</p></details></main><script>
+<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>A→V</th><th>V→A</th><th>ms/câu</th></tr>
+<tr class="me"><td>Alpha-Trans</td><td>10M</td><td>26,29</td><td>29,20</td><td>1,8</td></tr>
+<tr><td>NLLB-200</td><td>615M</td><td>24,54</td><td>30,20</td><td>chưa đo</td></tr>
+<tr><td>Hy-MT3 7B</td><td>7B</td><td>23,35</td><td>25,40</td><td>GPU</td></tr>
+<tr><td>HPLT-v2</td><td>2 × 77M</td><td>22,57</td><td>27,05</td><td>46,7</td></tr>
+<tr><td>OPUS-MT</td><td>2 × 72M</td><td>29,64 *</td><td>34,02 *</td><td>40,5</td></tr>
+<tr><td>EnViT5</td><td>275M</td><td>29,77</td><td>34,41</td><td>GPU</td></tr></table></div>
+<p>BLEU trên 3.000 câu thoại phim, chiều Anh→Việt và Việt→Anh (cao hơn là tốt hơn). ms/câu: CPU Apple M1, một luồng. * OPUS-MT đã học 84% số câu test. Trên hai bộ hội thoại khác, HPLT-v2 đạt điểm cao hơn Alpha-Trans (<a href="https://github.com/tubackkhoa/flash_llm/tree/master/alpha_trans#k%E1%BA%BFt-qu%E1%BA%A3">bảng đầy đủ</a>).</p>
+<div class="tw"><table><tr><th>Cùng một câu</th><th>“Probably thrilled... that they got mentioned at all.”</th><th>“Chúng nó còn sướng rơn khi được nhắc đến ấy chứ.”</th></tr>
+<tr class="me"><td>Alpha-Trans</td><td>Có lẽ là họ đã đề cập đến.</td><td>They're even happy when they're mentioned.</td></tr>
+<tr><td>NLLB-200</td><td>Chắc là rất vui... khi họ được nhắc đến.</td><td>—</td></tr>
+<tr><td>HPLT-v2</td><td>Có lẽ là... chắc chắn là họ đã được nhắc đến.</td><td>They are happy to be mentioned.</td></tr>
+<tr><td>OPUS-MT</td><td>Có lẽ rất vui... khi họ được nhắc đến.</td><td>They're happy to be mentioned.</td></tr>
+<tr><td>EnViT5</td><td>Chắc là rất vui khi họ được nhắc tới.</td><td>They were so happy to be reminded of it.</td></tr></table></div></details></main><script>
 const $=id=>document.getElementById(id);
 // Search width: 0 = by direction. Measured on 3,000 dialogue sentences, beam 4 adds about 0.5 BLEU for Vietnamese -> English
 // and next to nothing for English -> Vietnamese, at 2.5 times the time.

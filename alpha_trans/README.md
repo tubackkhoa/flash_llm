@@ -45,6 +45,8 @@ HPLT-v2 bằng CTranslate2 int8.
 - Điểm của OPUS-MT trên thoại phim không so được: 84% câu của bộ test nằm trong dữ liệu OpenSubtitles mà nó đã học.
 - Bản 4 bit kém bản int8 chủ yếu ở chiều Anh→Việt trên hai bộ hội thoại (khoảng 1 điểm), với file nhỏ bằng khoảng một nửa.
 - Nén xuống 3 bit (4,3 MB) hoặc encoder 3 bit (4,8 MB) mất thêm tới 2–3 điểm mỗi ô nên không dùng.
+- Cắt hàng embedding của token hiếm (không train lại) cũng không đáng: còn 7.000 token chỉ bớt 0,14 MB mà mất 0,4–0,8 điểm
+  mỗi ô; còn 6.000 token bớt 0,29 MB, mất tới 3 điểm.
 - Bản có DeepSeek-flash và bản không có gần như ngang nhau. Giám khảo SEA-LION 9B chấm mù cũng cho hoà về độ tự nhiên
   (364 cặp so với 370).
 
