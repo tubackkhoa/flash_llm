@@ -10,8 +10,8 @@ Dùng thử (trang tĩnh, không có backend): https://tubackkhoa.github.io/flas
 
 | Bản | Tham số | Kiến trúc | File | Trên trang |
 |---|---|---|---|---|
-| 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512; 627 nghìn câu đời thường do DeepSeek-flash dịch thay EnViT5 | 10,3 MB int8 | tuỳ chọn, chỉ tải khi chọn |
-| 5M (10M 4 bit) | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | **mặc định** |
+| 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512; 627 nghìn câu đời thường do DeepSeek-flash dịch thay EnViT5 | 10,3 MB int8 | không (đã gỡ) |
+| 5M (10M 4 bit) | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | **model duy nhất** |
 
 Bản 4 bit được engine đổi sang int8 lúc nạp, nên chạy nhanh bằng bản int8; lợi ích là tải về và lưu trữ chỉ bằng khoảng một nửa.
 (Tính trực tiếp trên 4 bit chậm hơn khoảng 60% trong thử nghiệm, vì mỗi nhóm 32 trọng số phải nhân thêm hệ số riêng.)
