@@ -87,6 +87,7 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 <details><summary>Tuỳ chọn</summary><div class="opts">
 <label class="chk"><input type="checkbox" id="auto" checked> Tự dịch sau 1 giây ngừng gõ</label>
 <label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
+<label class="chk" title="Bình thường trang đợi trình duyệt chốt xong cả câu rồi mới dịch: chữ đúng hơn, chậm hơn một chút"><input type="checkbox" id="fast"> Khi nói: dịch ngay lúc vừa ngừng, không đợi chốt câu</label>
 <span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> Đọc bản dịch thành tiếng</label>
 <label class="chk" title="Không đeo tai nghe thì micro tạm nghỉ trong lúc loa đang đọc, để không nghe lại chính nó"><input type="checkbox" id="phones"> Đeo tai nghe (nghe và nói cùng lúc)</label></span>
 <div class="seg" id="beam"><button data-b="4" class="on" title="Chính xác hơn; câu chỉ vài từ thì dùng greedy">Beam 4</button><button data-b="1" title="Nhanh gấp đôi">Greedy</button></div>
@@ -147,6 +148,8 @@ function say(text,lang,force){if(!tts.w||!tts.models[lang]||!text.trim()||!(forc
 function ttsStop(){tts.q=[];tts.busy=false;tts.job++;if(tts.w)tts.w.postMessage({type:"stop",job:tts.job});for(const n of tts.src)try{n.stop()}catch(err){}tts.src=[];tts.at=0}
 const speaking=()=>tts.pending>0||tts.busy||(tts.on&&tts.q.length>0)||!!(tts.ctx&&tts.at>tts.ctx.currentTime);
 addEventListener("pointerdown",ttsAudio);addEventListener("keydown",ttsAudio);     // browsers allow sound only after a click or a key
+// The recogniser takes its settings when it starts: restart it when they change (onend does that).
+$("fast").onchange=$("live").onchange=()=>{if(listening&&rec)try{rec.stop()}catch(err){}};
 $("speak").onchange=()=>{if(!$("speak").checked)ttsStop()};
 async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a)}finally{if(save)tts.pending--}}
 async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";result();return}
@@ -189,7 +192,7 @@ const ANDROID=/Android/i.test(navigator.userAgent),isFinal=x=>x.isFinal&&!(ANDRO
 const join=(a,b)=>ANDROID&&a.length&&(key(b.join(" "))+" ").startsWith(key(a.join(" "))+" ")?b:a.concat(b);
 const SR_ERR={"network":"không kết nối được dịch vụ nhận dạng giọng nói của trình duyệt (Brave chặn dịch vụ này: hãy dùng Chrome, Edge hoặc Safari)","not-allowed":"trang chưa được phép dùng micro","service-not-allowed":"trình duyệt không cho dùng nhận dạng giọng nói","audio-capture":"không tìm thấy micro","language-not-supported":"trình duyệt không hỗ trợ ngôn ngữ này"};
 function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec()},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
- micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=!ANDROID;r.interimResults=true;r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
+ micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=!ANDROID;const fast=$("fast").checked;r.interimResults=fast||$("live").checked;/* whole sentences: no guesses asked for */r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
  $("ml").textContent="đang bật micro…";
  const commit=(i,t)=>{clearTimeout(r.quiet);r.pending=null;if(r.done||!t)return;const g=r.seg[i]??={n:0,parts:[]},part={text:t};g.n+=words(t).length;g.parts.push(part);
   clearTimeout(timer);$("src").value=t;part.done=go(true,t,d,part)};
@@ -212,7 +215,7 @@ function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);
   let w=[];for(let i=p;i<R.length;i++)w=join(w,words(R[i][0].transcript));
   const g=r.seg[p],text=w.slice(g?g.n:0).join(" ");if(!text)return;
   $("src").value=text;if($("live").checked){clearTimeout(timer);timer=setTimeout(()=>go(false,undefined,d),150)}
-  clearTimeout(r.quiet);r.pending=[p,text];r.quiet=setTimeout(()=>commit(p,text),quietFor(text))};
+  clearTimeout(r.quiet);r.pending=[p,text];if(fast)r.quiet=setTimeout(()=>commit(p,text),quietFor(text))};      // else only the final text is translated
  r.onerror=e=>{if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
   $("stat").textContent="Micro: "+(SR_ERR[e.error]||e.error)+".";listening=false;micUI()};
  r.flush=()=>{if(r.pending)commit(...r.pending)};      // the session ended before the browser made the words final: keep them
