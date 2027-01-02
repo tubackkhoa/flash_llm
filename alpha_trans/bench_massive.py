@@ -5,13 +5,13 @@ Everything runs here on one thread, one utterance at a time: our models in the n
   bench_massive.py MASSIVE_DATA_DIR ours NAME ENGINE_DIR TOK_DIR
   bench_massive.py MASSIVE_DATA_DIR marian NAME CT2_EN_VI CT2_VI_EN     (folders with model.bin, source.spm, target.spm)
 BEAM=4 for beam search."""
-import json, os, re, sys, time, sacrebleu, sentencepiece as spm
+import json, os, re, sys, time, unicodedata, sacrebleu, sentencepiece as spm
 BEAM = int(os.environ.get("BEAM", "1"))
 def load(d):
     L = lambda f: {(j := json.loads(l))["id"]: j for l in open(f"{d}/{f}.jsonl", encoding="utf-8")}
     e, v = L("en-US"), L("vi-VN")
     t = [i for i in e if e[i]["partition"] == "test" and i in v and not any(m["method"] == "localization" for m in v[i]["slot_method"])]
-    return [e[i]["utt"] for i in t], [v[i]["utt"] for i in t]
+    return [unicodedata.normalize("NFC", e[i]["utt"]) for i in t], [unicodedata.normalize("NFC", v[i]["utt"]) for i in t]
 key = lambda s: " ".join(re.sub(r"[^\w\s']", " ", s.lower()).split())
 def report(name, d, H, R, ms):
     H, R = [key(h) for h in H], [key(r) for r in R]

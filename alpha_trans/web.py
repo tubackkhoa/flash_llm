@@ -41,60 +41,75 @@ class Translator:
                 "tokens": sum(len(r.hypotheses[0]) for r in res), "sentences": len(parts)}
 
 PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Alpha-Trans</title><style>
-:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#1c2330;--mut:#6b7686;--line:#d9dee6;--acc:#2563eb}
-@media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e6e9ee;--mut:#8b95a5;--line:#2c3340;--acc:#6ea0ff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
-main{max-width:1000px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 2px}.sub{color:var(--mut);font-size:13px;margin-bottom:16px}
-.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.seg button{border:0;background:var(--card);color:var(--fg);padding:7px 12px;font:inherit;font-size:14px;cursor:pointer}
+<title>Alpha-Trans: dịch hội thoại Anh ↔ Việt</title><style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--fg:#1a2130;--mut:#667085;--line:#dfe3ea;--acc:#2563eb;--soft:#eef3ff;--rec:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#11141a;--card:#1a1f28;--fg:#e8ebf0;--mut:#93a0b4;--line:#2b3240;--acc:#6ea0ff;--soft:#1e2940}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
+main{max-width:960px;margin:0 auto;padding:20px 14px 40px}h1{font-size:22px;margin:0}.tag{margin:2px 0 14px;color:var(--mut);font-size:14px}
+button{font:inherit;color:inherit;cursor:pointer}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg button{flex:1;border:0;background:transparent;padding:8px 14px;font-size:14px;white-space:nowrap}
 .seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--acc);color:#fff}
-label.chk{font-size:14px;color:var(--mut);display:flex;gap:6px;align-items:center}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:720px){.grid{grid-template-columns:1fr}}
-.pane{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;min-height:220px;display:flex;flex-direction:column}
-.pane h2{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}
-textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;resize:vertical;background:transparent;color:inherit;font:inherit;min-height:170px}
-#out{flex:1;white-space:pre-wrap;font-size:17px}.stat{color:var(--mut);font-size:13px;margin-top:8px;min-height:20px}
-.ex{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}.ex button{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
-.mic{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
-.mic.rec{background:#dc2626;border-color:#dc2626;color:#fff;animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.65}}
-.chip{font-size:14px;color:var(--mut)}.chip.on{font-weight:600;color:var(--acc)}
-.seg.big button{padding:10px 20px;font-size:16px;font-weight:600}.bar.top .mic{padding:10px 18px;font-size:16px}
-#tts:not([hidden]){display:contents}
-.hist{margin-top:18px;font-size:14px}.hist div{padding:7px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;cursor:pointer;font-size:14px;padding:0 6px}
-.cmp{margin-top:22px;font-size:14px;border-top:1px solid var(--line);padding-top:12px}.cmp summary{cursor:pointer;font-weight:600}.cmp .tw{overflow-x:auto}
-.cmp table{border-collapse:collapse;margin:10px 0;min-width:560px;font-size:13px}.cmp th,.cmp td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
-.cmp th:first-child,.cmp td:first-child{text-align:left}.cmp th{font-size:12px;color:var(--mut);font-weight:600}.cmp tr.me td{font-weight:600}.cmp p{color:var(--mut);margin:6px 0}
+.seg.big{margin-bottom:12px}.seg.big button{padding:12px 10px;font-size:16px;font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:700px){.grid{grid-template-columns:1fr}}
+.pane{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;min-height:210px;display:flex;flex-direction:column}
+.pane:focus-within{border-color:var(--acc)}.pane.res{background:var(--soft)}
+.pane h2{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.05em;margin:0 0 6px}
+textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;resize:none;background:transparent;color:inherit;font:19px/1.45 inherit;font-family:inherit;min-height:104px}
+#out{flex:1;white-space:pre-wrap;font-size:19px;line-height:1.45}#out:empty::before{content:"Bản dịch hiện ở đây";color:var(--mut);opacity:.7}
+.foot{display:flex;align-items:center;gap:8px;margin-top:10px;min-height:40px}
+.foot .grow{flex:1;min-width:0;color:var(--mut);font-size:12px}
+.icon{border:1px solid var(--line);background:var(--card);border-radius:10px;height:40px;min-width:40px;padding:0 10px;font-size:14px}
+.mic{border:0;background:var(--acc);color:#fff;border-radius:999px;height:44px;padding:0 20px;font-weight:600;white-space:nowrap}
+.mic.rec{background:var(--rec);animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.65}}@media(prefers-reduced-motion:reduce){.mic.rec{animation:none}}
+.chip.on{font-weight:600;color:var(--acc)}
+.sub{color:var(--mut);font-size:12px;margin-top:10px}
+.ex{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.ex button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:13px;text-align:left}
+details{margin-top:12px;font-size:14px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px}
+summary{cursor:pointer;font-weight:600;padding:11px 0}details[open]{padding-bottom:12px}
+.opts{display:flex;flex-direction:column;gap:10px}#tts:not([hidden]){display:contents}
+label.chk{display:flex;gap:8px;align-items:center;min-height:24px}label.chk input{width:18px;height:18px;margin:0;accent-color:var(--acc);flex:none}
+.hhead{display:flex;justify-content:space-between;align-items:center;margin-top:18px;font-size:13px;font-weight:600;color:var(--mut)}
+.hhead button{border:0;background:none;color:var(--acc);font-size:13px;padding:4px}
+.hist{font-size:15px}.hist div{padding:9px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;padding:0 6px}
+.tw{overflow-x:auto}table{border-collapse:collapse;margin:8px 0;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{font-size:12px;color:var(--mut);font-weight:600}tr.me td{font-weight:600}details p{color:var(--mut);margin:8px 0}
 </style></head><body><main>
-<h1>Alpha-Trans</h1><div class="sub" id="info"></div>
-<div class="bar top"><div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
-<button class="mic" id="mic">🎤 Nói</button><span class="chip" id="ml"></span></div>
-<div class="bar"><div class="seg" id="beam"><button data-b="0" class="on" title="Việt → Anh dùng beam 4 (chính xác hơn rõ ở chiều này), Anh → Việt dùng greedy (nhanh hơn, điểm gần như bằng)">Tự chọn</button><button data-b="4">Beam 4</button><button data-b="1">Greedy</button></div>
-<label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
+<h1>Alpha-Trans</h1><p class="tag">Dịch hội thoại Anh ↔ Việt ngay trên máy của bạn</p>
+<div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
+<div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" aria-labelledby="sl" placeholder="Gõ hoặc bấm Nói… Enter để dịch" autofocus></textarea>
+<div class="foot"><span class="grow chip" id="ml" aria-live="polite"></span><button class="icon" id="clear" aria-label="Xoá ô nhập" title="Xoá" hidden>✕</button><button class="mic" id="mic">🎤 Nói</button></div></div>
+<div class="pane res"><h2 id="tl">Bản dịch</h2><div id="out" aria-live="polite"></div>
+<div class="foot"><span class="grow" id="stat"></span><button class="icon" id="copy" hidden>Sao chép</button><button class="icon" id="replay" aria-label="Đọc lại bản dịch" title="Đọc lại" hidden>🔊</button></div></div></div>
+<div class="sub" id="info" aria-live="polite"></div>
+<div class="ex" id="ex"></div>
+<details><summary>Tuỳ chọn</summary><div class="opts">
 <label class="chk"><input type="checkbox" id="auto" checked> Tự dịch sau 1 giây ngừng gõ</label>
-<span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> 🔊 Đọc bản dịch</label>
+<label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
+<span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> Đọc bản dịch thành tiếng</label>
 <label class="chk" title="Không đeo tai nghe thì micro tạm nghỉ trong lúc loa đang đọc, để không nghe lại chính nó"><input type="checkbox" id="phones"> Đeo tai nghe (nghe và nói cùng lúc)</label></span>
-</div>
-<div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" placeholder="Gõ câu cần dịch… Enter để sang câu mới (Shift+Enter để xuống dòng)" autofocus></textarea></div>
-<div class="pane"><h2 id="tl">Bản dịch</h2><div id="out"></div><div class="stat" id="stat"></div></div></div>
-<div class="ex" id="ex"></div><div class="hist" id="hist"></div>
-<details class="cmp" open><summary>So với các model dịch Anh–Việt công khai dưới 100M tham số</summary>
-<p>Alpha-Trans là một model dịch cả hai chiều. Bản 10M nặng 10,3 MB, bản 5M là chính model đó với trọng số 4 bit, nặng 5,8 MB.
-OPUS-MT và HPLT-v2 cần hai model, mỗi chiều một cái, tổng khoảng 145–155M tham số: nhiều gấp khoảng 15 lần, và chậm hơn 13–16 lần mỗi câu.</p>
+<div class="seg" id="beam"><button data-b="0" class="on" title="Việt → Anh dùng beam 4 (chính xác hơn rõ ở chiều này), Anh → Việt dùng greedy (nhanh hơn, điểm gần như bằng)">Tự chọn</button><button data-b="4">Beam 4</button><button data-b="1">Greedy</button></div>
+</div></details>
+<div class="hhead" id="hh" hidden><span>Lịch sử</span><button id="hclear">Xoá hết</button></div><div class="hist" id="hist"></div>
+<details class="cmp"><summary>5,8 MB, khoảng 2 ms mỗi câu: so với các model khác</summary>
+<p>Alpha-Trans là một model dịch cả hai chiều: 10M tham số lưu 4 bit, file 5,8 MB. OPUS-MT và HPLT-v2 cần hai model, mỗi chiều một cái,
+tổng khoảng 145–155M tham số (nhiều gấp khoảng 15 lần) và chậm hơn trên 20 lần mỗi câu.</p>
 <div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Lệnh nói</th><th>Hội thoại</th><th>Thoại phim</th><th>ms/câu</th></tr>
-<tr class="me"><td>Alpha-Trans 10M</td><td>10M</td><td>29,99 / 31,13</td><td>45,70 / 34,66</td><td>25,20 / 27,57</td><td>3,0</td></tr>
-<tr class="me"><td>Alpha-Trans 5M</td><td>10M, 4 bit</td><td>28,91 / 31,35</td><td>44,43 / 34,73</td><td>24,88 / 27,63</td><td>3,0</td></tr>
-<tr><td>OPUS-MT</td><td>2 × 72M</td><td>25,33 / 30,23</td><td>41,06 / 34,96</td><td>28,47 / 33,38 *</td><td>40,5</td></tr>
-<tr><td>HPLT-v2</td><td>2 × 77M</td><td>31,21 / 36,94</td><td>50,26 / 36,38</td><td>21,49 / 25,79</td><td>46,7</td></tr>
-<tr><td>EnViT5 (giáo viên)</td><td>275M</td><td>30,99 / 37,83</td><td>45,02 / 39,26</td><td>28,83 / 33,41</td><td>GPU</td></tr></table></div>
+<tr class="me"><td>Alpha-Trans</td><td>10M, 4 bit</td><td>36,16 / 34,42</td><td>44,61 / 34,56</td><td>24,95 / 27,56</td><td>1,8</td></tr>
+<tr><td>OPUS-MT</td><td>2 × 72M</td><td>31,70 / 30,74</td><td>41,06 / 34,96</td><td>28,47 / 33,38 *</td><td>40,5</td></tr>
+<tr><td>HPLT-v2</td><td>2 × 77M</td><td>38,62 / 37,27</td><td>50,26 / 36,38</td><td>21,49 / 25,79</td><td>46,7</td></tr>
+<tr><td>EnViT5 (giáo viên)</td><td>275M</td><td>38,87 / 38,15</td><td>45,02 / 39,26</td><td>28,83 / 33,41</td><td>GPU</td></tr></table></div>
 <p>Mỗi ô là điểm BLEU chiều Anh → Việt / Việt → Anh, cao hơn là sát bản dịch của người hơn. Ba bộ test: 2.393 câu lệnh nói với trợ lý (MASSIVE),
-1.302 câu hội thoại điện thoại và trực tiếp (XNLI), 3.000 câu thoại phim. Tốc độ đo trên CPU Apple M1, một luồng, giải mã greedy.</p>
-<p>Chỗ hơn: vượt OPUS-MT ở chiều Anh → Việt trên cả hai bộ hội thoại (hơn 3,4–4,7 điểm) và ngang nó ở chiều Việt → Anh; hơn HPLT-v2 trên thoại phim; gần bằng chính giáo viên EnViT5 ở chiều Anh → Việt.
-Chỗ kém: HPLT-v2 cao hơn trên MASSIVE và XNLI, nhiều nhất ở chiều Việt → Anh trên câu lệnh nói (36,94 so với 31,13).</p>
+1.302 câu hội thoại điện thoại và trực tiếp (XNLI), 3.000 câu thoại phim. Tốc độ đo trên CPU Apple M1, một luồng, bản native, giải mã greedy; trong trình duyệt chậm hơn một chút.</p>
+<p>Chỗ hơn: Anh → Việt cao hơn OPUS-MT 3,5–4,5 điểm trên hai bộ hội thoại; Việt → Anh hơn nó 3,7 điểm ở lệnh nói và gần bằng ở hội thoại. Chỗ kém: HPLT-v2 và EnViT5 cao hơn trên lệnh nói và hội thoại.</p>
 <p>* OPUS-MT được train bằng phụ đề phim có chứa 84% số câu của bộ thoại phim này, nên điểm của nó ở cột đó không so được.</p>
-<p>Vì sao chiều Việt → Anh kém hơn (giả thuyết, chưa kiểm chứng): dữ liệu tiếng Việt đời thường chỉ có 721 nghìn câu so với 2,5 triệu câu tiếng Anh, và phần lớn cặp Việt → Anh còn lại có câu nguồn tiếng Việt do máy dịch ra chứ không phải người viết.
-Một phần nữa là do sức chứa của model 10M: giáo viên EnViT5 vẫn cao hơn 4–7 điểm ở chiều này.</p></details></main><script>
+<p><b>So với model một khối dịch nhiều chiều</b> (3.000 câu thoại phim, greedy; cách chấm khác bảng trên, có phân biệt hoa thường và dấu câu):</p>
+<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Thoại phim</th></tr>
+<tr class="me"><td>Alpha-Trans</td><td>10M, 4 bit</td><td>26,29 / 29,20</td></tr>
+<tr><td>NLLB-200 distilled 600M</td><td>615M</td><td>24,54 / 30,20</td></tr>
+<tr><td>Hy-MT3 7B (LLM, cần GPU)</td><td>7B</td><td>23,35 / 25,40</td></tr></table></div>
+<p>Thoại phim là loại câu Alpha-Trans được train nhiều nhất, còn NLLB và Hy-MT là model đa năng, nên bảng này nghiêng về Alpha-Trans.</p>
+<p>Chiều Việt → Anh thấp hơn chiều kia có thể do dữ liệu (giả thuyết, chưa kiểm chứng): câu tiếng Việt đời thường chỉ có 721 nghìn so với 2,5 triệu câu tiếng Anh, và phần lớn cặp Việt → Anh còn lại có câu nguồn do máy dịch ra.</p></details></main><script>
 const $=id=>document.getElementById(id);
 // Search width: 0 = by direction. Measured on 3,000 dialogue sentences, beam 4 adds about 0.5 BLEU for Vietnamese -> English
 // and next to nothing for English -> Vietnamese, at 2.5 times the time.
@@ -106,10 +121,11 @@ const ttsInfo=()=>fetch("/tts").then(r=>r.ok?r.json():null).catch(()=>null);
 fetch("/info").then(r=>r.json()).then(j=>{$("info").textContent=j.name+" · "+j.size_mb+" MB · "+j.compute_type+" · CPU "+j.threads+" luồng · CTranslate2 "+j.ct2});
 /*END*/
 const EX=["How was your day? You look a little tired.","Can you remind me to call my mom at seven tonight?","I don't think that's a good idea, but let's try it anyway.","Hôm nay con đi học có vui không?","Anh ơi, cho em hỏi đường ra bến xe với ạ.","Trời sắp mưa rồi, nhớ mang áo mưa theo nhé."];
-EX.forEach(t=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{setDir(/[à-ỹđ]/i.test(t)?"vien":"envi");$("src").value=t;go(true)};$("ex").appendChild(b)});
+const exDir=t=>/[à-ỹđ]/i.test(t)?"vien":"envi";
+EX.forEach(t=>{const b=document.createElement("button");b.textContent=t;b.dataset.d=exDir(t);b.hidden=b.dataset.d!=="envi";b.onclick=()=>{$("src").value=t;go(true)};$("ex").appendChild(b)});
 function seg(id,key,set){$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{$(id).querySelectorAll("button").forEach(x=>x.classList.remove("on"));b.classList.add("on");set(b.dataset[key]);go(false)})}
 // The direction is chosen by hand: it says what to translate from, and which language the microphone listens for.
-function setDir(v){dir=v;$("dir").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.d===v));
+function setDir(v){dir=v;$("dir").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.d===v));$("ex").querySelectorAll("button").forEach(x=>x.hidden=x.dataset.d!==v);
  const l=v==="envi"?"en-US":"vi-VN";if(l!==micLang){micLang=l;if(listening&&rec){try{rec.stop()}catch(err){}}}micUI()}      // onend starts it again in the new language
 seg("dir","d",setDir);seg("beam","b",v=>beam=+v);
 // Speech: Flash-TTS in a worker, one model per language. Finished translations wait in line and are read one after another.
@@ -121,7 +137,7 @@ async function ttsInit(){const i=await ttsInfo();if(!i)return;
  const first=tts.models.vi||tts.models.en;if(!first)return;
  const w=tts.w=new Worker(i.base+"worker.js",{type:"module"});w.onmessage=e=>ttsMsg(e.data);w.onerror=()=>{$("tts").hidden=true;ttsStop();tts.on=false};
  w.postMessage({type:"init",model:first.model,voice:first.voice})}
-function ttsMsg(m){if(m.type==="ready"){tts.on=true;$("tts").hidden=false;if(tts.models.en&&tts.models.vi)tts.w.postMessage({type:"model",model:tts.models.en.model,voice:tts.models.en.voice});ttsNext();return}
+function ttsMsg(m){if(m.type==="ready"){tts.on=true;$("tts").hidden=false;result();if(tts.models.en&&tts.models.vi)tts.w.postMessage({type:"model",model:tts.models.en.model,voice:tts.models.en.voice});ttsNext();return}
  if(m.type==="error"){console.warn("TTS",m.message);if(tts.busy){tts.busy=false;ttsNext()}return}
  if(m.job!==tts.job)return;
  if(m.type==="audio"){const c=tts.ctx,b=c.createBuffer(1,m.audio.length,RATE);b.copyToChannel(m.audio,0);const n=c.createBufferSource();n.buffer=b;n.connect(c.destination);
@@ -138,14 +154,21 @@ const speaking=()=>tts.pending>0||tts.busy||(tts.on&&tts.q.length>0)||!!(tts.ctx
 addEventListener("pointerdown",ttsAudio);addEventListener("keydown",ttsAudio);     // browsers allow sound only after a click or a key
 $("speak").onchange=()=>{if(!$("speak").checked)ttsStop()};
 async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a)}finally{if(save)tts.pending--}}
-async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";return}
+async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";result();return}
  const my=++seq;const j=await mt(text,fdir||dir,width(fdir||dir));if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
  if(save&&j.text){const lang=j.direction==="envi"?"vi":"en";say(j.text,lang);
-  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);if(part)part.el=d;
-  if($("src").value===text)$("src").value=""}   // a finished turn empties the box (unless the next one has already started)
+  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);$("hh").hidden=false;if(part)part.el=d;
+  if($("src").value===text){$("src").value="";$("clear").hidden=true}}   // a finished turn empties the box (unless the next one has already started)
  if(my!==seq)return;
  $("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
- $("stat").textContent=j.ms+" ms · "+j.tokens+" token"+(j.ms>0?" · "+Math.round(j.tokens/j.ms*1000)+" token/giây":"")+(j.sentences>1?" · "+j.sentences+" câu":"")}
+ $("stat").textContent="Dịch trong "+Math.round(j.ms)+" ms"+(j.sentences>1?" · "+j.sentences+" câu":"");$("stat").title=j.tokens+" token";result(en2vi?"vi":"en")}
+// The buttons under the translation, and the one that empties the input box.
+let lang="vi";
+function result(l){if(l)lang=l;const has=!!$("out").textContent;$("copy").hidden=!has;$("replay").hidden=!(has&&tts.on&&tts.models[lang]);$("copy").textContent="Sao chép"}
+$("copy").onclick=()=>navigator.clipboard.writeText($("out").textContent).then(()=>{$("copy").textContent="Đã chép"});
+$("replay").onclick=()=>say($("out").textContent,lang,true);
+$("clear").onclick=()=>{clearTimeout(idle);clearTimeout(timer);$("src").value="";$("clear").hidden=true;$("src").focus()};
+$("hclear").onclick=()=>{$("hist").textContent="";$("hh").hidden=true};
 // The titles of the two boxes follow the chosen direction.
 function srcTitle(){const e=dir==="envi";$("sl").textContent=e?"Tiếng Anh":"Tiếng Việt";$("tl").textContent="Bản dịch · "+(e?"tiếng Việt":"tiếng Anh")}
 // Microphone: the browser's own speech recognition. It keeps listening (and is restarted when the browser ends it after a pause)
@@ -195,7 +218,7 @@ micUI();
 // Typing: the sentence is translated once, when it is finished: on Enter, or by itself after a 1 second pause (saved to the
 // history, box emptied). "Xem trước" also shows a translation of the unfinished text, which can change as more is typed.
 let idle=null;
-$("src").addEventListener("input",()=>{clearTimeout(idle);idle=setTimeout(()=>{if($("auto").checked&&$("src").value.trim())go(true)},1000);
+$("src").addEventListener("input",()=>{$("clear").hidden=!$("src").value;clearTimeout(idle);idle=setTimeout(()=>{if($("auto").checked&&$("src").value.trim())go(true)},1000);
  if(!$("live").checked)return;clearTimeout(timer);timer=setTimeout(()=>go(false),250)});
 $("src").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();clearTimeout(idle);clearTimeout(timer);go(true)}});
 ttsInit();

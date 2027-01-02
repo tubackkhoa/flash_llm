@@ -78,6 +78,23 @@ typedef v128_t vec;
 // |w|, |x| <= 127, so two products fit in 16 bits
 #define VMAC(acc, x, y) wasm_i32x4_add(acc, wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_add(wasm_i16x8_extmul_low_i8x16(x, y), wasm_i16x8_extmul_high_i8x16(x, y))))
 #define VSUM(a) (wasm_i32x4_extract_lane(a, 0) + wasm_i32x4_extract_lane(a, 1) + wasm_i32x4_extract_lane(a, 2) + wasm_i32x4_extract_lane(a, 3))
+// four floats at a time; both builds do the same steps in the same order, so they give the same numbers
+typedef v128_t f4; typedef v128_t i4;
+#define F_LOAD(p) wasm_v128_load(p)
+#define F_STORE(p, v) wasm_v128_store(p, v)
+#define F_SET(x) wasm_f32x4_splat(x)
+#define F_ADD(a, b) wasm_f32x4_add(a, b)
+#define F_SUB(a, b) wasm_f32x4_sub(a, b)
+#define F_MUL(a, b) wasm_f32x4_mul(a, b)
+#define F_MAX(a, b) wasm_f32x4_max(a, b)
+#define F_ABS(a) wasm_f32x4_abs(a)
+#define F_LANE(a, i) wasm_f32x4_extract_lane(a, i)
+#define F_TRUNC(a) wasm_i32x4_trunc_sat_f32x4(a)
+#define F_SIGNED_HALF(a) wasm_v128_or(wasm_v128_and(a, wasm_i32x4_splat((int32_t)0x80000000u)), wasm_f32x4_splat(0.5f))
+#define I_TOF(a) wasm_f32x4_convert_i32x4(a)
+#define I_POW2(k) wasm_i32x4_shl(wasm_i32x4_add(k, wasm_i32x4_splat(127)), 23)
+#define I_PACK8(a, b, c, d) wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d))
+#define I_STORE8(p, v) wasm_v128_store(p, v)
 #define HAVE_VEC 1
 #elif defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -89,6 +106,22 @@ typedef v128_t vec;
 #define VMAC(acc, x, y) vpadalq_s16(acc, vaddq_s16(vmull_s8(vget_low_s8(x), vget_low_s8(y)), vmull_high_s8(x, y)))
 #endif
 #define VSUM(a) vaddvq_s32(a)
+typedef float32x4_t f4; typedef int32x4_t i4;
+#define F_LOAD(p) vld1q_f32(p)
+#define F_STORE(p, v) vst1q_f32(p, v)
+#define F_SET(x) vdupq_n_f32(x)
+#define F_ADD(a, b) vaddq_f32(a, b)
+#define F_SUB(a, b) vsubq_f32(a, b)
+#define F_MUL(a, b) vmulq_f32(a, b)
+#define F_MAX(a, b) vmaxq_f32(a, b)
+#define F_ABS(a) vabsq_f32(a)
+#define F_LANE(a, i) vgetq_lane_f32(a, i)
+#define F_TRUNC(a) vcvtq_s32_f32(a)
+#define F_SIGNED_HALF(a) vreinterpretq_f32_u32(vorrq_u32(vandq_u32(vreinterpretq_u32_f32(a), vdupq_n_u32(0x80000000u)), vreinterpretq_u32_f32(vdupq_n_f32(0.5f))))
+#define I_TOF(a) vcvtq_f32_s32(a)
+#define I_POW2(k) vreinterpretq_f32_s32(vshlq_n_s32(vaddq_s32(k, vdupq_n_s32(127)), 23))
+#define I_PACK8(a, b, c, d) vcombine_s8(vqmovn_s16(vcombine_s16(vqmovn_s32(a), vqmovn_s32(b))), vqmovn_s16(vcombine_s16(vqmovn_s32(c), vqmovn_s32(d))))
+#define I_STORE8(p, v) vst1q_s8(p, v)
 #define HAVE_VEC 1
 #endif
 
@@ -108,6 +141,33 @@ static inline void dot4(const int8_t *w, size_t stride, const int8_t *x, int n, 
   int32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
   for (int i = 0; i < n; i++) { int32_t v = x[i]; a0 += w[i] * v; a1 += w1[i] * v; a2 += w2[i] * v; a3 += w3[i] * v; }
   out[0] = a0; out[1] = a1; out[2] = a2; out[3] = a3;
+#endif
+}
+
+#ifdef HAVE_VEC
+static inline float f_sum(f4 a) { return (F_LANE(a, 0) + F_LANE(a, 1)) + (F_LANE(a, 2) + F_LANE(a, 3)); }
+static inline float f_max(f4 a) { float m = F_LANE(a, 0), b = F_LANE(a, 1), c = F_LANE(a, 2), e = F_LANE(a, 3); if (b > m) m = b; if (c > m) m = c; if (e > m) m = e; return m; }
+// e^x for x <= 0, to about 1e-7 relative: x = k ln 2 + r, a polynomial in r, times 2^k
+static inline f4 f_exp(f4 x) {
+  x = F_MAX(x, F_SET(-87.0f)); i4 k = F_TRUNC(F_SUB(F_MUL(x, F_SET(1.44269504f)), F_SET(0.5f))); f4 kf = I_TOF(k);
+  f4 r = F_SUB(F_SUB(x, F_MUL(kf, F_SET(0.693359375f))), F_MUL(kf, F_SET(-2.12194440e-4f)));
+  f4 p = F_SET(1.9875691500e-4f); p = F_ADD(F_MUL(p, r), F_SET(1.3981999507e-3f)); p = F_ADD(F_MUL(p, r), F_SET(8.3334519073e-3f)); p = F_ADD(F_MUL(p, r), F_SET(4.1665795894e-2f));
+  p = F_ADD(F_MUL(p, r), F_SET(1.6666665459e-1f)); p = F_ADD(F_MUL(p, r), F_SET(5.0000001201e-1f)); p = F_ADD(F_ADD(F_MUL(p, F_MUL(r, r)), r), F_SET(1.0f));
+  return F_MUL(p, I_POW2(k));
+}
+#endif
+static float vmax(const float *x, int n) {                                 // n is a multiple of 16
+#ifdef HAVE_VEC
+  f4 m = F_LOAD(x); for (int i = 4; i < n; i += 4) m = F_MAX(m, F_LOAD(x + i)); return f_max(m);
+#else
+  float m = x[0]; for (int i = 1; i < n; i++) if (x[i] > m) m = x[i]; return m;
+#endif
+}
+static float dotf(const float *a, const float *b, int n) {                 // n is a multiple of 4
+#ifdef HAVE_VEC
+  f4 s = F_SET(0); for (int i = 0; i < n; i += 4) s = F_ADD(s, F_MUL(F_LOAD(a + i), F_LOAD(b + i))); return f_sum(s);
+#else
+  float s = 0; for (int i = 0; i < n; i++) s += a[i] * b[i]; return s;
 #endif
 }
 
@@ -163,7 +223,7 @@ EXPORT(at_load) int at_load(const uint8_t *blob, uint32_t len) {
   if (len < 64 || h[0] != 0x314D5441u) return -1;                          // "ATM1"
   M.V = h[1]; M.d = h[2]; M.h = h[3]; M.enc_ff = h[4]; M.dec_ff = h[5]; M.nenc = h[6]; M.ndec = h[7]; M.max_len = h[8]; M.bits = h[9] ? (int)h[9] : 8; M.bad = 0;
   int q = M.bits == 4 ? 32 : 16;
-  if ((M.bits != 8 && M.bits != 4) || M.nenc > MAX_LAYERS || M.ndec > MAX_LAYERS || M.d % q || M.enc_ff % q || M.dec_ff % q || M.d % M.h || M.V % 4 || M.max_len < MAX_OUT) return -2;
+  if ((M.bits != 8 && M.bits != 4) || M.nenc > MAX_LAYERS || M.ndec > MAX_LAYERS || M.d % q || M.enc_ff % q || M.dec_ff % q || M.d % M.h || (M.d / M.h) % 4 || M.V % 16 || M.max_len < MAX_OUT) return -2;
   rp = blob + 64; rend = blob + len; int d = M.d;
   M.wide = M.enc_ff > M.dec_ff ? M.enc_ff : M.dec_ff; if (d > M.wide) M.wide = d;
   if (M.bits == 4 && !M.row && !(M.row = sys_alloc((size_t)MAX_WIDE * sizeof(float)))) return -4;
@@ -186,10 +246,19 @@ EXPORT(at_load) int at_load(const uint8_t *blob, uint32_t len) {
 // x: T rows of n floats -> q: int8 rows, s[t]: what one int8 step is worth in row t
 static void quantize(const float *x, int T, int n, int8_t *q, float *s) {
   for (int t = 0; t < T; t++, x += n, q += n) {
+#ifdef HAVE_VEC                                                            // n is a multiple of 16
+    f4 mv = F_SET(0); for (int i = 0; i < n; i += 4) mv = F_MAX(mv, F_ABS(F_LOAD(x + i))); float m = f_max(mv);
+    if (m == 0) { for (int i = 0; i < n; i++) q[i] = 0; s[t] = 0; continue; }
+    float k = 127.0f / m; s[t] = m / 127.0f; f4 kv = F_SET(k);
+#define QR(j) ({ f4 f = F_MUL(F_LOAD(x + i + j), kv); F_TRUNC(F_ADD(f, F_SIGNED_HALF(f))); })
+    for (int i = 0; i < n; i += 16) I_STORE8(q + i, I_PACK8(QR(0), QR(4), QR(8), QR(12)));
+#undef QR
+#else
     float m = 0; for (int i = 0; i < n; i++) { float a = x[i] < 0 ? -x[i] : x[i]; if (a > m) m = a; }
     if (m == 0) { for (int i = 0; i < n; i++) q[i] = 0; s[t] = 0; continue; }
     float k = 127.0f / m; s[t] = m / 127.0f;
     for (int i = 0; i < n; i++) { float f = x[i] * k; q[i] = (int8_t)(int)(f + (f >= 0 ? 0.5f : -0.5f)); }
+#endif
   }
 }
 // y[t] (+)= W xq[t] + b, four output rows at a time (they and the inputs stay in the cache)
@@ -206,9 +275,16 @@ static void linear(const Lin *l, const int8_t *xq, const float *s, int T, float 
 }
 static void norm(const Norm *n, const float *x, int T, int d, float *y) {
   for (int t = 0; t < T; t++, x += d, y += d) {
+#ifdef HAVE_VEC                                                            // d is a multiple of 16
+    f4 a = F_SET(0), v = F_SET(0); for (int i = 0; i < d; i += 4) a = F_ADD(a, F_LOAD(x + i)); float mean = f_sum(a) / d; f4 mv = F_SET(mean);
+    for (int i = 0; i < d; i += 4) { f4 c = F_SUB(F_LOAD(x + i), mv); v = F_ADD(v, F_MUL(c, c)); }
+    float r = 1.0f / __builtin_sqrtf(f_sum(v) / d + 1e-5f); f4 rv = F_SET(r);
+    for (int i = 0; i < d; i += 4) F_STORE(y + i, F_ADD(F_MUL(F_MUL(F_SUB(F_LOAD(x + i), mv), rv), F_LOAD(n->g + i)), F_LOAD(n->b + i)));
+#else
     float mean = 0, var = 0; for (int i = 0; i < d; i++) mean += x[i]; mean /= d;
     for (int i = 0; i < d; i++) { float c = x[i] - mean; var += c * c; }
     float r = 1.0f / __builtin_sqrtf(var / d + 1e-5f); for (int i = 0; i < d; i++) y[i] = (x[i] - mean) * r * n->g[i] + n->b[i];
+#endif
   }
 }
 // out[Tq x d] = attention of the queries over Tk keys and values, head by head
@@ -216,7 +292,7 @@ static void attend(const float *q, int Tq, const float *k, const float *v, int T
   int d = M.d, h = M.h, dh = d / h; float is = 1.0f / __builtin_sqrtf((float)dh);
   for (int t = 0; t < Tq; t++) for (int a = 0; a < h; a++) {
     const float *qh = q + (size_t)t * d + a * dh; float *o = out + (size_t)t * d + a * dh, max = -1e30f, sum = 0;
-    for (int j = 0; j < Tk; j++) { const float *kh = k + (size_t)j * d + a * dh; float s = 0; for (int i = 0; i < dh; i++) s += qh[i] * kh[i]; p[j] = s * is; if (p[j] > max) max = p[j]; }
+    for (int j = 0; j < Tk; j++) { p[j] = dotf(qh, k + (size_t)j * d + a * dh, dh) * is; if (p[j] > max) max = p[j]; }
     for (int j = 0; j < Tk; j++) { p[j] = (float)d_exp((double)(p[j] - max)); sum += p[j]; }
     for (int i = 0; i < dh; i++) o[i] = 0;
     for (int j = 0; j < Tk; j++) { const float *vh = v + (size_t)j * d + a * dh; float w = p[j] / sum; for (int i = 0; i < dh; i++) o[i] += w * vh[i]; }
@@ -229,7 +305,12 @@ static void embed(int tok, int pos, float *x) {
 // x += b(relu(a(norm(x))))
 static void ffn(const Norm *n, const Lin *a, const Lin *b, float *x, int T, float *y, float *hid, int8_t *xq, float *s) {
   norm(n, x, T, M.d, y); quantize(y, T, M.d, xq, s); linear(a, xq, s, T, hid, 0);
-  size_t m = (size_t)T * a->out; for (size_t i = 0; i < m; i++) if (hid[i] < 0) hid[i] = 0;
+  size_t m = (size_t)T * a->out;
+#ifdef HAVE_VEC
+  f4 z = F_SET(0); for (size_t i = 0; i < m; i += 4) F_STORE(hid + i, F_MAX(F_LOAD(hid + i), z));
+#else
+  for (size_t i = 0; i < m; i++) if (hid[i] < 0) hid[i] = 0;
+#endif
   quantize(hid, T, a->out, xq, s); linear(b, xq, s, T, x, 1);
 }
 
@@ -288,7 +369,7 @@ static int translate(int S, int B, int limit) {
   if (B == 1) {                                                            // greedy
     Hyp *h = &hyp[0][0]; int tok = BOS, n = 0;
     for (int pos = 0; pos < limit; pos++) {
-      step(tok, pos, S, ck, cv, h->sk, h->sv, &w, x, logits); int best = 0; for (int i = 1; i < V; i++) if (logits[i] > logits[best]) best = i;
+      step(tok, pos, S, ck, cv, h->sk, h->sv, &w, x, logits); float top = vmax(logits, V); int best = 0; while (best < V - 1 && logits[best] != top) best++;
       if (best == EOS) break; OUT[n++] = tok = best;
     }
     return n;
@@ -300,8 +381,12 @@ static int translate(int S, int B, int limit) {
     int cn = 0;
     for (int b = 0; b < live; b++) { Hyp *h = &hyp[cur][b];
       step(h->last, pos, S, ck, cv, h->sk, h->sv, &w, x, logits);
-      float max = logits[0]; for (int i = 1; i < V; i++) if (logits[i] > max) max = logits[i];
+      float max = vmax(logits, V);
+#ifdef HAVE_VEC
+      f4 sv = F_SET(0), mx = F_SET(max); for (int i = 0; i < V; i += 4) sv = F_ADD(sv, f_exp(F_SUB(F_LOAD(logits + i), mx))); double sum = f_sum(sv);
+#else
       double sum = 0; for (int i = 0; i < V; i++) sum += d_exp((double)logits[i] - max);
+#endif
       double lse = max + d_log(sum); int top[MAX_BEAM], tn = 0;
       for (int i = 0; i < V; i++) if (tn < B || logits[i] > logits[top[tn - 1]]) {           // the B best tokens, best first
         int j = tn < B ? tn++ : B - 1; while (j > 0 && logits[i] > logits[top[j - 1]]) { top[j] = top[j - 1]; j--; } top[j] = i; }

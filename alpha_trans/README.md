@@ -1,8 +1,8 @@
-# Alpha-Trans: dịch hội thoại Anh ↔ Việt trong 10 MB
+# Alpha-Trans: dịch hội thoại Anh ↔ Việt trong 5,8 MB
 
 Alpha-Trans là model dịch song ngữ Anh ↔ Việt cỡ nhỏ, làm cho **hội thoại nói** (thiết bị hỗ trợ giao tiếp): một file
-khoảng 10 MB dịch cả hai chiều, chạy trên CPU một luồng trong vài mili giây mỗi câu, và chạy thẳng trong trình duyệt
-bằng engine WebAssembly riêng nặng 30 KB.
+5,8 MB dịch cả hai chiều, chạy trên CPU một luồng trong vài mili giây mỗi câu, và chạy thẳng trong trình duyệt
+bằng engine WebAssembly riêng nặng khoảng 33 KB.
 
 Dùng thử (trang tĩnh, không có backend): https://tubackkhoa.github.io/flash_llm/
 
@@ -10,8 +10,8 @@ Dùng thử (trang tĩnh, không có backend): https://tubackkhoa.github.io/flas
 
 | Bản | Tham số | Kiến trúc | File | Trên trang |
 |---|---|---|---|---|
-| 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512; 627 nghìn câu đời thường do DeepSeek-flash dịch thay EnViT5 | 10,3 MB int8 | mặc định |
-| 5M (10M 4 bit) | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | tuỳ chọn |
+| 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512; 627 nghìn câu đời thường do DeepSeek-flash dịch thay EnViT5 | 10,3 MB int8 | không (đã gỡ) |
+| 5M (10M 4 bit) | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | **model duy nhất** |
 
 Bản 4 bit được engine đổi sang int8 lúc nạp, nên chạy nhanh bằng bản int8; lợi ích là tải về và lưu trữ chỉ bằng khoảng một nửa.
 (Tính trực tiếp trên 4 bit chậm hơn khoảng 60% trong thử nghiệm, vì mỗi nhóm 32 trọng số phải nhân thêm hệ số riêng.)
@@ -26,29 +26,32 @@ Mỗi ô: **en→vi greedy / vi→en beam 4**, đúng cách trang web đang ch�
 
 | Model | Tham số | Thoại phim (3.000 câu) | Câu lệnh nói, MASSIVE (2.393) | Thoại XNLI (1.302) | ms mỗi câu: greedy / beam 4 |
 |---|---|---|---|---|---|
-| **Alpha-Trans 10M** (int8, 10,3 MB) | 10,0M, 2 chiều | 25,20 / 27,57 | 29,99 / 31,13 | 45,70 / 34,66 | 3,0 / 7,0 |
-| **Alpha-Trans 5M** (10M 4 bit, 5,8 MB) | 10,0M, 2 chiều | 24,88 / 27,63 | 28,91 / 31,35 | 44,43 / 34,73 | 3,0 / 7,0 |
-| Alpha-Trans 10M không DeepSeek (không còn trên trang) | 10,0M, 2 chiều | 25,21 / 27,38 | 29,67 / 30,98 | 45,47 / 35,15 | 3,0 / 6,9 |
-| Alpha-Trans 8,9M (không còn trên trang) | 8,9M, 2 chiều | 24,89 / 26,77 | 28,43 / 30,54 | 44,32 / 34,07 | 2,6 / 6,8 |
-| OPUS-MT | khoảng 72M mỗi chiều | 28,47 / 33,38 (đã thấy bộ test) | 25,33 / 30,23 | 41,06 / 34,96 | 40,5 / 49,2 |
-| HPLT-v2 | 77M mỗi chiều | 21,49 / 25,79 | 31,21 / 36,94 | 50,26 / 36,38 | 46,7 / 48,7 |
-| EnViT5 (giáo viên) | 275M, 2 chiều | 28,83 / 33,41 | 30,99 / 37,83 | 45,02 / 39,26 | chạy GPU |
+| **Alpha-Trans 5M** (10M 4 bit, 5,8 MB, trên trang) | 10,0M, 2 chiều | 24,95 / 27,56 | 36,16 / 34,42 | 44,61 / 34,56 | 1,8 / 4,4 |
+| Alpha-Trans 10M (int8, 10,3 MB) | 10,0M, 2 chiều | 25,15 / 27,59 | 37,07 / 34,19 | 45,59 / 34,54 | 1,7 / 4,2 |
+| Alpha-Trans 10M không DeepSeek | 10,0M, 2 chiều | 25,21 / 27,38 | 37,07 / 34,25 | 45,47 / 35,15 | 1,7 / 4,2 |
+| Alpha-Trans 8,9M | 8,9M, 2 chiều | 24,89 / 26,77 | 35,51 / 33,48 | 44,32 / 34,07 | 1,5 / 4,3 |
+| OPUS-MT | khoảng 72M mỗi chiều | 28,47 / 33,38 (đã thấy bộ test) | 31,70 / 30,74 | 41,06 / 34,96 | 40,5 / 49,2 |
+| HPLT-v2 | 77M mỗi chiều | 21,49 / 25,79 | 38,62 / 37,27 | 50,26 / 36,38 | 46,7 / 48,7 |
+| EnViT5 (giáo viên) | 275M, 2 chiều | 28,83 / 33,41 | 38,87 / 38,15 | 45,02 / 39,26 | chạy GPU |
 
 Tốc độ đo trên MacBook M1 Pro, một luồng, từng câu một, trên bộ MASSIVE: Alpha-Trans bằng engine riêng, OPUS-MT và
 HPLT-v2 bằng CTranslate2 int8.
 
 Đọc bảng:
 
-- Alpha-Trans 10M nhỏ hơn OPUS-MT và HPLT-v2 khoảng 14–15 lần (tính cả hai chiều) và nhanh hơn khoảng 13–16 lần.
-- Trên thoại phim nó hơn HPLT-v2 3,7 / 1,6 điểm. Điểm của OPUS-MT ở cột này không so được: 84% câu của bộ test nằm
-  trong dữ liệu OpenSubtitles mà OPUS-MT đã học.
-- Trên câu lệnh nói nó hơn OPUS-MT 4,3 / 0,8 điểm, kém HPLT-v2 1,5 / 6,0 điểm.
-- Chiều Việt→Anh là chỗ còn kém giáo viên nhiều nhất (4–7 điểm).
-- Bản có DeepSeek-flash và bản không có gần như ngang nhau: cộng sáu ô thì bản DeepSeek hơn 0,39 điểm. Giám khảo
-  SEA-LION 9B chấm mù, mỗi cặp hỏi cả hai thứ tự, cũng cho hoà về độ tự nhiên (364 cặp so với 370).
-- Bản 4 bit kém bản int8 trung bình khoảng 0,4 điểm mỗi ô (tổng sáu ô kém 2,3), với file nhỏ bằng khoảng một nửa.
-- Tinh chỉnh theo int8 không giúp bản 10M: cộng sáu ô kém bản không tinh chỉnh 0,6 điểm, vì làm tròn int8 vốn gần như
-  không mất gì.
+- Bản 5,8 MB nhỏ hơn OPUS-MT và HPLT-v2 khoảng 15 lần về số tham số (tính cả hai chiều) và nhanh hơn trên 20 lần.
+- Trên câu lệnh nói nó hơn OPUS-MT 4,5 / 3,7 điểm, kém HPLT-v2 2,5 / 2,9 điểm. Trên XNLI hơn OPUS-MT 3,6 điểm chiều
+  Anh→Việt, gần bằng ở chiều kia.
+- Điểm của OPUS-MT trên thoại phim không so được: 84% câu của bộ test nằm trong dữ liệu OpenSubtitles mà nó đã học.
+- Bản 4 bit kém bản int8 chủ yếu ở chiều Anh→Việt trên hai bộ hội thoại (khoảng 1 điểm), với file nhỏ bằng khoảng một nửa.
+- Nén xuống 3 bit (4,3 MB) hoặc encoder 3 bit (4,8 MB) mất thêm tới 2–3 điểm mỗi ô nên không dùng.
+- Bản có DeepSeek-flash và bản không có gần như ngang nhau. Giám khảo SEA-LION 9B chấm mù cũng cho hoà về độ tự nhiên
+  (364 cặp so với 370).
+
+**Sửa lỗi đo:** 554/2.393 câu tiếng Việt của MASSIVE viết dấu rời (Unicode NFD), trong khi tokenizer phía Python không
+ghép lại. Các số MASSIVE trong bảng trên đã chấm lại sau khi ghép (NFC); số cũ thấp hơn tới 7 điểm, cho mọi model.
+Dữ liệu train và tokenizer trên trang web không bị ảnh hưởng. Cột MASSIVE trong hai bảng dưới đây vẫn là số cũ, chỉ
+nên so trong cùng bảng.
 
 ### Các cách train bản 10M đã thử
 
@@ -96,8 +99,8 @@ trường hợp OPUS-MT nêu trên. Tatoeba không dùng làm test vì 99% câu 
 
 ## Engine và trang web
 
-- `engine/alpha_trans.c`: engine một file C, không thư viện ngoài; trọng số int8, tích vô hướng số nguyên (SIMD của
-  WebAssembly, NEON khi chạy native), greedy và beam search nằm trong engine. `engine/build.sh` dựng bản WASM và native.
+- `engine/alpha_trans.c`: engine một file C, không thư viện ngoài; trọng số int8, SIMD cho cả tích số nguyên lẫn phép
+  tính số thực (WebAssembly SIMD, NEON và dot-product khi chạy native), greedy và beam search nằm trong engine. `engine/build.sh` dựng bản WASM và native.
 - `export_engine.py`: xuất checkpoint thành `model.atm` + `vocab.json`; `export_engine.py check` so engine với PyTorch.
 - `web.py`: trang dịch (gõ hoặc nói, đọc bản dịch bằng Flash-TTS). `build_web.py` dựng bản tĩnh, `deploy_pages.sh` đẩy
   lên nhánh `gh-pages`. Mặc định trang dùng greedy cho Anh→Việt và beam 4 cho Việt→Anh.

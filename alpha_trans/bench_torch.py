@@ -1,12 +1,12 @@
 """Checkpoints scored in PyTorch with the rounding of a given weight format, for formats the engine does not run yet (4 bit).
 Greedy both ways, the scoring of bench_engine.py.   bench_torch.py TOK_DIR CKPT:BITS [CKPT:BITS ...] -- NAME=EN_FILE,VI_FILE [...]
 BITS: 32 = float, 8 = int8 as the engine, 4 / 3 / 2 = weights in that many bits (groups of 32) with int8 inputs, 4/3 = encoder in 3 bit."""
-import os, re, sys, torch, sacrebleu, sentencepiece as spm
+import unicodedata, os, re, sys, torch, sacrebleu, sentencepiece as spm
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); argv = sys.argv; sys.argv = argv[:1]
 import train_student as T; from mt_model import MT
 key = lambda s: " ".join(re.sub(r"[^\w\s']", " ", re.sub(r"\s+(n't|'s|'re|'m|'ll|'ve|'d)\b", r"\1", s).lower()).split())
 sp = spm.SentencePieceProcessor(model_file=f"{argv[1]}/spm.model"); k = argv.index("--"); dev = "cuda" if torch.cuda.is_available() else "cpu"
-sets = [(a.split("=")[0], *(open(os.path.expanduser(p), encoding="utf-8").read().splitlines() for p in a.split("=")[1].split(","))) for a in argv[k + 1:]]
+sets = [(a.split("=")[0], *(unicodedata.normalize("NFC", open(os.path.expanduser(p), encoding="utf-8").read()).splitlines() for p in a.split("=")[1].split(","))) for a in argv[k + 1:]]
 def run(m, S, tag, bs=128):
     order = sorted(range(len(S)), key=lambda i: len(S[i])); H = [""] * len(S)
     for a in range(0, len(S), bs):
