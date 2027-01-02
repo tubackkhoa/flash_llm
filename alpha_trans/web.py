@@ -120,7 +120,7 @@ EX.forEach(t=>{const b=document.createElement("button");b.textContent=t;b.datase
 function seg(id,key,set,after=()=>go(false)){$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{$(id).querySelectorAll("button").forEach(x=>x.classList.remove("on"));b.classList.add("on");set(b.dataset[key]);after()})}
 // The direction is chosen by hand: it says what to translate from, and which language the microphone listens for.
 function setDir(v){dir=v;$("dir").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.d===v));$("ex").querySelectorAll("button").forEach(x=>x.hidden=x.dataset.d!==v);
- const l=v==="envi"?"en-US":"vi-VN";if(l!==micLang){micLang=l;if(listening&&rec){try{rec.stop()}catch(err){}}}micUI()}      // onend starts it again in the new language
+ const l=v==="envi"?"en-US":"vi-VN";if(l!==micLang){micLang=l;if(listening&&rec){fails=0;startRec()}else micUI()}else micUI()}
 // Changing the search mode translates the last sentence again, so that the two can be compared.
 let last=null;
 seg("dir","d",setDir);seg("beam","b",v=>beam=+v,()=>$("src").value.trim()?go(false):last&&go(false,last.text,last.d));
@@ -191,9 +191,19 @@ const quietFor=t=>QUIET+(OPEN_END.test(key(t))?800:0)+(tts.on&&$("speak").checke
 const ANDROID=/Android/i.test(navigator.userAgent),isFinal=x=>x.isFinal&&!(ANDROID&&x[0].confidence===0);
 const join=(a,b)=>ANDROID&&a.length&&(key(b.join(" "))+" ").startsWith(key(a.join(" "))+" ")?b:a.concat(b);
 const SR_ERR={"network":"không kết nối được dịch vụ nhận dạng giọng nói của trình duyệt (Brave chặn dịch vụ này: hãy dùng Chrome, Edge hoặc Safari)","not-allowed":"trang chưa được phép dùng micro","service-not-allowed":"trình duyệt không cho dùng nhận dạng giọng nói","audio-capture":"không tìm thấy micro","language-not-supported":"trình duyệt không hỗ trợ ngôn ngữ này"};
-function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec()},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
- micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=!ANDROID;const fast=$("fast").checked;r.interimResults=fast||$("live").checked;/* whole sentences: no guesses asked for */r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
- $("ml").textContent="đang bật micro…";
+// One recognition session at a time. A phone fails (and then keeps failing) when a session is started while the one before it is
+// still shutting down, above all in another language: the old one is aborted and waited for, and on an iPhone a change of language
+// gets a short rest. Failed sessions are retried more slowly, and not for ever. An automatic restart keeps the status line as it is.
+let live=null,ended={at:0,lang:""},fails=0;
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+function release(r){if(live===r){live=null;ended={at:Date.now(),lang:r.lang}}}
+function startRec(again){clearTimeout(startRec.wait);const later=ms=>{startRec.wait=setTimeout(()=>{if(listening)startRec(again)},ms)};
+ if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec(again)},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
+ if(live){if(!live.dying){live.dying=Date.now();live.flush();live.done=true;try{live.abort()}catch(err){}}
+  if(Date.now()-live.dying<1500)return later(100);release(live)}
+ const rest=IOS&&ended.lang&&ended.lang!==micLang?ended.at+700-Date.now():0;if(rest>0){if(!again)micUI();return later(rest)}
+ if(!again)micUI();const r=new SR();rec=r;const t0=Date.now();let heard=false,why="";r.lang=micLang;r.continuous=!ANDROID;const fast=$("fast").checked;r.interimResults=fast||$("live").checked;/* whole sentences: no guesses asked for */r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
+ if(!again)$("ml").textContent="đang bật micro…";
  const commit=(i,t)=>{clearTimeout(r.quiet);r.pending=null;if(r.done||!t)return;const g=r.seg[i]??={n:0,parts:[]},part={text:t};g.n+=words(t).length;g.parts.push(part);
   clearTimeout(timer);$("src").value=t;part.done=go(true,t,d,part)};
  // The browser's final text of an utterance has the whole sentence as context (and words it changed its mind about). If the
@@ -207,23 +217,25 @@ function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);
   g.fin=true;const differs=key(w.slice(0,g.n).join(" "))!==key(g.parts.map(p=>p.text).join(" ")),rest=w.slice(g.n).join(" ");
   if(rest)commit(i,rest);if(g.parts.length>1||differs)merge(g.parts.slice(),w.join(" "))};
  r.onstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
- r.onspeechstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name+" · có tiếng nói"};
+ r.onspeechstart=()=>{heard=true;if(rec===r)$("ml").textContent="đang nghe "+name+" · có tiếng nói"};
  r.onspeechend=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
- r.onresult=e=>{if(r.done)return;const R=e.results;
+ r.onresult=e=>{heard=true;if(r.done)return;const R=e.results;
   for(let i=e.resultIndex;i<R.length;i++)if(isFinal(R[i]))final(i,words(R[i][0].transcript));
   let p=0;while(p<R.length&&isFinal(R[p]))p++;if(p>=R.length)return;      // what is still being said: every result that is not final yet, joined
   let w=[];for(let i=p;i<R.length;i++)w=join(w,words(R[i][0].transcript));
   const g=r.seg[p],text=w.slice(g?g.n:0).join(" ");if(!text)return;
   $("src").value=text;if($("live").checked){clearTimeout(timer);timer=setTimeout(()=>go(false,undefined,d),150)}
   clearTimeout(r.quiet);r.pending=[p,text];if(fast)r.quiet=setTimeout(()=>commit(p,text),quietFor(text))};      // else only the final text is translated
- r.onerror=e=>{if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
+ r.onerror=e=>{why=e.error;if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
   $("stat").textContent="Micro: "+(SR_ERR[e.error]||e.error)+".";listening=false;micUI()};
  r.flush=()=>{if(r.pending)commit(...r.pending)};      // the session ended before the browser made the words final: keep them
- r.onend=()=>{r.flush();if(listening&&rec===r)setTimeout(()=>{if(listening&&rec===r)startRec()},50)};
- if(navigator.audioSession)navigator.audioSession.type="play-and-record";try{r.start()}catch(err){$("stat").textContent="Micro: không bật được ("+err.message+"), đang thử lại…";setTimeout(()=>{if(listening&&rec===r)startRec()},300)}}
-function stopRec(){clearTimeout(tts.wait);if(rec){const r=rec;clearTimeout(r.quiet);r.onend=()=>r.flush();try{r.stop()}catch(err){}}}
+ r.onend=()=>{release(r);r.flush();if(!listening||rec!==r)return;fails=why&&!heard&&!r.done&&Date.now()-t0<1500?fails+1:0;
+  if(fails>=6){listening=false;fails=0;micUI();$("stat").textContent="Micro: máy không bật được nhận dạng giọng nói ("+why+", "+r.lang+"). Thử lại, hoặc dùng nút micro trên bàn phím.";return}
+  clearTimeout(startRec.wait);startRec.wait=setTimeout(()=>{if(listening&&rec===r)startRec(true)},fails?900:50)};
+ if(navigator.audioSession)navigator.audioSession.type="play-and-record";try{r.start();live=r}catch(err){$("stat").textContent="Micro: không bật được ("+err.message+"), đang thử lại…";setTimeout(()=>{if(listening&&rec===r)startRec(true)},300)}}
+function stopRec(){clearTimeout(tts.wait);clearTimeout(startRec.wait);if(rec){const r=rec;clearTimeout(r.quiet);r.onend=()=>{release(r);r.flush()};try{r.stop()}catch(err){}}}
 $("mic").onclick=()=>{if(!SR){$("stat").textContent="Trình duyệt này không có nhận dạng giọng nói. Hãy dùng Chrome, Edge hoặc Safari.";return}
- listening=!listening;micUI();if(listening)startRec();else stopRec()};
+ listening=!listening;fails=0;micUI();if(listening)startRec();else stopRec()};
 micUI();
 // Typing: the sentence is translated once, when it is finished: on Enter, or by itself after a 1 second pause (saved to the
 // history, box emptied). "Xem trước" also shows a translation of the unfinished text, which can change as more is typed.
