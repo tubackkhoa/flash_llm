@@ -105,8 +105,8 @@ trường hợp OPUS-MT nêu trên. Tatoeba không dùng làm test vì 99% câu 
   tính số thực (WebAssembly SIMD, NEON và dot-product khi chạy native), greedy và beam search nằm trong engine. `engine/build.sh` dựng bản WASM và native.
 - `export_engine.py`: xuất checkpoint thành `model.atm` + `vocab.json`; `export_engine.py check` so engine với PyTorch.
 - `web.py`: trang dịch (gõ hoặc nói, đọc bản dịch bằng Flash-TTS). `build_web.py` dựng bản tĩnh, `deploy_pages.sh` đẩy
-  lên nhánh `gh-pages`. Mặc định trang dùng beam 4 cho Việt→Anh và cho câu Anh từ 8 từ trở lên (thêm
-  khoảng 1 điểm, chậm gấp đôi), greedy cho câu Anh ngắn. Mỗi bản dựng có mã riêng trong `version.json`; trang đang mở
+  lên nhánh `gh-pages`. Mặc định trang dùng beam 4 (thêm khoảng 1 điểm, chậm gấp đôi), trừ câu chỉ vài từ
+  (tối đa 2 từ tiếng Anh, 3 tiếng tiếng Việt) dùng greedy. Mỗi bản dựng có mã riêng trong `version.json`; trang đang mở
   hoặc còn trong cache tự tải lại khi có bản mới.
 
 ## Đo lại

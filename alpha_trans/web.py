@@ -45,7 +45,7 @@ PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name=
 :root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--fg:#1a2130;--mut:#667085;--line:#dfe3ea;--acc:#2563eb;--soft:#eef3ff;--rec:#dc2626}
 @media(prefers-color-scheme:dark){:root{--bg:#11141a;--card:#1a1f28;--fg:#e8ebf0;--mut:#93a0b4;--line:#2b3240;--acc:#6ea0ff;--soft:#1e2940}}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
-main{max-width:960px;margin:0 auto;padding:20px 14px 40px}h1{font-size:22px;margin:0}.tag{margin:2px 0 14px;color:var(--mut);font-size:14px}
+main{max-width:960px;margin:0 auto;padding:20px 14px 40px}h1{font-size:22px;margin:0}.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.head a{color:var(--acc);font-size:14px;text-decoration:none;white-space:nowrap;padding:4px 0}.tag{margin:2px 0 14px;color:var(--mut);font-size:14px}
 button{font:inherit;color:inherit;cursor:pointer}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
 .seg button{flex:1;border:0;background:transparent;padding:8px 14px;font-size:14px;white-space:nowrap}
@@ -71,12 +71,12 @@ summary{cursor:pointer;font-weight:600;padding:11px 0}details[open]{padding-bott
 label.chk{display:flex;gap:8px;align-items:center;min-height:24px}label.chk input{width:18px;height:18px;margin:0;accent-color:var(--acc);flex:none}
 .hhead{display:flex;justify-content:space-between;align-items:center;margin-top:18px;font-size:13px;font-weight:600;color:var(--mut)}
 .hhead button{border:0;background:none;color:var(--acc);font-size:13px;padding:4px}
-.hist{font-size:15px}.hist div{padding:9px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;padding:0 6px}
+.hist{font-size:15px;max-height:min(360px,50vh);overflow-y:auto;overscroll-behavior:contain}.hist div{padding:9px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;padding:0 6px}
 .tw{overflow-x:auto}table{border-collapse:collapse;margin:8px 0;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{font-size:12px;color:var(--mut);font-weight:600}tr.me td{font-weight:600}details p{color:var(--mut);margin:8px 0}
 @media(max-width:500px){details{padding:0 10px}th,td{padding:6px 2px;font-size:11px;white-space:normal}}
 </style></head><body><main>
-<h1>Alpha-Trans</h1><p class="tag">Dịch hội thoại Anh ↔ Việt ngay trên máy của bạn</p>
+<div class="head"><h1>Alpha-Trans</h1><a href="https://github.com/tubackkhoa/flash_llm/tree/master/alpha_trans" target="_blank" rel="noopener">GitHub ↗</a></div><p class="tag">Dịch hội thoại Anh ↔ Việt ngay trên máy của bạn</p>
 <div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
 <div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" aria-labelledby="sl" placeholder="Gõ hoặc bấm Nói… Enter để dịch" autofocus></textarea>
 <div class="foot"><span class="grow chip" id="ml" aria-live="polite"></span><button class="icon" id="clear" aria-label="Xoá ô nhập" title="Xoá" hidden>✕</button><button class="mic" id="mic">🎤 Nói</button></div></div>
@@ -89,7 +89,7 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 <label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
 <span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> Đọc bản dịch thành tiếng</label>
 <label class="chk" title="Không đeo tai nghe thì micro tạm nghỉ trong lúc loa đang đọc, để không nghe lại chính nó"><input type="checkbox" id="phones"> Đeo tai nghe (nghe và nói cùng lúc)</label></span>
-<div class="seg" id="beam"><button data-b="0" class="on" title="Beam 4 cho Việt → Anh và cho câu dài (từ 8 từ); câu Anh ngắn dùng greedy">Tự chọn</button><button data-b="4">Beam 4</button><button data-b="1">Greedy</button></div>
+<div class="seg" id="beam"><button data-b="4" class="on" title="Chính xác hơn; câu chỉ vài từ thì dùng greedy">Beam 4</button><button data-b="1" title="Nhanh gấp đôi">Greedy</button></div>
 </div></details>
 <div class="hhead" id="hh" hidden><span>Lịch sử</span><button id="hclear">Xoá hết</button></div><div class="hist" id="hist"></div>
 <details class="cmp"><summary>5,8 MB, khoảng 2 ms mỗi câu: so với các model khác</summary>
@@ -100,14 +100,14 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 <tr><td>OPUS-MT</td><td>2 × 72M<br>147 MB</td><td>31,70 / 30,74</td><td>41,06 / 34,96</td><td>29,64 / 34,02 *</td><td>40,5</td></tr>
 <tr><td>HPLT-v2</td><td>2 × 77M<br>158 MB</td><td>38,62 / 37,27</td><td>50,26 / 36,38</td><td>22,57 / 27,05</td><td>46,7</td></tr>
 <tr><td>EnViT5 (giáo viên)</td><td>275M<br>550 MB</td><td>38,87 / 38,15</td><td>45,02 / 39,26</td><td>29,77 / 34,41</td><td>x</td></tr></table></div>
-<p>Điểm BLEU chiều Anh→Việt / Việt→Anh, cao hơn là tốt hơn. x: chưa đo. File: trọng số model (Alpha-Trans 4 bit; OPUS-MT, HPLT-v2, NLLB int8; EnViT5 16 bit; Hy-MT3 8 bit). ms/câu: CPU Apple M1, một luồng.
+<p>Điểm BLEU chiều Anh→Việt / Việt→Anh, cao hơn là tốt hơn. x: chưa đo. Chiều Anh→Việt và ms/câu đo bằng greedy; trang mặc định dùng beam 4 (chậm khoảng gấp đôi, thường đúng hơn). File: trọng số model (Alpha-Trans 4 bit; OPUS-MT, HPLT-v2, NLLB int8; EnViT5 16 bit; Hy-MT3 8 bit). ms/câu: CPU Apple M1, một luồng.
 Lệnh nói (MASSIVE) và hội thoại (XNLI) chấm không phân biệt hoa thường, dấu câu; thoại phim chấm có phân biệt, giải mã greedy.
 * OPUS-MT đã học 84% số câu thoại phim dùng để test.</p></details></main><script>
 const $=id=>document.getElementById(id);
-// Search width: 0 = chosen by the page. Beam 4 for Vietnamese -> English, and for English -> Vietnamese when a sentence has LONG words
-// or more (on those it adds about 1 BLEU); greedy otherwise. Beam 4 takes about twice the time.
-const LONG=8,width=(d,text)=>beam||(d==="vien"||text.split(/[.!?…]\\s+|\\n+/).some(x=>x.trim().split(/\\s+/).length>=LONG)?4:1);
-let dir="envi",beam=0,timer=null,seq=0;
+// Search: beam 4 (on the test sets it is about 1 BLEU better than greedy, at about twice the time), but greedy for a sentence of very
+// few words, where greedy did a little better. Vietnamese is counted in syllables, hence one more. The other choice is greedy always.
+const width=(d,text)=>beam>1&&text.trim().split(/\\s+/).length>(d==="vien"?3:2)?beam:1;
+let dir="envi",beam=4,timer=null,seq=0;
 /*BACKEND*/
 const mt=(text,direction,beam)=>fetch("/translate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,direction,beam})}).then(r=>r.json()).catch(e=>({error:e.message}));
 const ttsInfo=()=>fetch("/tts").then(r=>r.ok?r.json():null).catch(()=>null);
@@ -152,7 +152,7 @@ async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a
 async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";result();return}
  const my=++seq;const j=await mt(text,fdir||dir,width(fdir||dir,text));if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
  if(save&&j.text){const lang=j.direction==="envi"?"vi":"en";say(j.text,lang);
-  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);$("hh").hidden=false;if(part)part.el=d;
+  const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);$("hist").scrollTop=0;$("hh").hidden=false;if(part)part.el=d;
   if($("src").value===text){$("src").value="";$("clear").hidden=true}}   // a finished turn empties the box (unless the next one has already started)
  if(my!==seq)return;
  last={text,d:fdir||dir};$("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
