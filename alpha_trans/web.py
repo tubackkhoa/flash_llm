@@ -191,9 +191,14 @@ const quietFor=t=>QUIET+(OPEN_END.test(key(t))?800:0)+(tts.on&&$("speak").checke
 const ANDROID=/Android/i.test(navigator.userAgent),isFinal=x=>x.isFinal&&!(ANDROID&&x[0].confidence===0);
 const join=(a,b)=>ANDROID&&a.length&&(key(b.join(" "))+" ").startsWith(key(a.join(" "))+" ")?b:a.concat(b);
 const SR_ERR={"network":"không kết nối được dịch vụ nhận dạng giọng nói của trình duyệt (Brave chặn dịch vụ này: hãy dùng Chrome, Edge hoặc Safari)","not-allowed":"trang chưa được phép dùng micro","service-not-allowed":"trình duyệt không cho dùng nhận dạng giọng nói","audio-capture":"không tìm thấy micro","language-not-supported":"trình duyệt không hỗ trợ ngôn ngữ này"};
-function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec()},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
- micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=!ANDROID;const fast=$("fast").checked;r.interimResults=fast||$("live").checked;/* whole sentences: no guesses asked for */r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
- $("ml").textContent="đang bật micro…";
+// Some browsers (seen on an iPhone) end a session as soon as it starts. Restarting at once would loop and make the status line
+// blink: such ends are counted, the next tries use one utterance per session and wait longer, and after a few the page gives up
+// and says why. An automatic restart (again) leaves the status line as it is.
+let quick=0;
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+function startRec(again){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);tts.wait=setTimeout(()=>{if(listening)startRec(again)},100);$("ml").textContent="🔊 Đang đọc, micro tạm nghỉ";return}
+ if(!again)micUI();const r=new SR();rec=r;r.lang=micLang;r.continuous=!ANDROID&&!quick;const t0=Date.now();let heard=false,why="";const fast=$("fast").checked;r.interimResults=fast||$("live").checked;/* whole sentences: no guesses asked for */r.seg={};const d=r.lang==="en-US"?"envi":"vien",name=micLang==="vi-VN"?"tiếng Việt":"tiếng Anh";
+ if(!again)$("ml").textContent="đang bật micro…";
  const commit=(i,t)=>{clearTimeout(r.quiet);r.pending=null;if(r.done||!t)return;const g=r.seg[i]??={n:0,parts:[]},part={text:t};g.n+=words(t).length;g.parts.push(part);
   clearTimeout(timer);$("src").value=t;part.done=go(true,t,d,part)};
  // The browser's final text of an utterance has the whole sentence as context (and words it changed its mind about). If the
@@ -207,23 +212,25 @@ function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);
   g.fin=true;const differs=key(w.slice(0,g.n).join(" "))!==key(g.parts.map(p=>p.text).join(" ")),rest=w.slice(g.n).join(" ");
   if(rest)commit(i,rest);if(g.parts.length>1||differs)merge(g.parts.slice(),w.join(" "))};
  r.onstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
- r.onspeechstart=()=>{if(rec===r)$("ml").textContent="đang nghe "+name+" · có tiếng nói"};
+ r.onspeechstart=()=>{heard=true;if(rec===r)$("ml").textContent="đang nghe "+name+" · có tiếng nói"};
  r.onspeechend=()=>{if(rec===r)$("ml").textContent="đang nghe "+name};
- r.onresult=e=>{if(r.done)return;const R=e.results;
+ r.onresult=e=>{heard=true;if(r.done)return;const R=e.results;
   for(let i=e.resultIndex;i<R.length;i++)if(isFinal(R[i]))final(i,words(R[i][0].transcript));
   let p=0;while(p<R.length&&isFinal(R[p]))p++;if(p>=R.length)return;      // what is still being said: every result that is not final yet, joined
   let w=[];for(let i=p;i<R.length;i++)w=join(w,words(R[i][0].transcript));
   const g=r.seg[p],text=w.slice(g?g.n:0).join(" ");if(!text)return;
   $("src").value=text;if($("live").checked){clearTimeout(timer);timer=setTimeout(()=>go(false,undefined,d),150)}
   clearTimeout(r.quiet);r.pending=[p,text];if(fast)r.quiet=setTimeout(()=>commit(p,text),quietFor(text))};      // else only the final text is translated
- r.onerror=e=>{if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
+ r.onerror=e=>{why=e.error;if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
   $("stat").textContent="Micro: "+(SR_ERR[e.error]||e.error)+".";listening=false;micUI()};
  r.flush=()=>{if(r.pending)commit(...r.pending)};      // the session ended before the browser made the words final: keep them
- r.onend=()=>{r.flush();if(listening&&rec===r)setTimeout(()=>{if(listening&&rec===r)startRec()},50)};
- if(navigator.audioSession)navigator.audioSession.type="play-and-record";try{r.start()}catch(err){$("stat").textContent="Micro: không bật được ("+err.message+"), đang thử lại…";setTimeout(()=>{if(listening&&rec===r)startRec()},300)}}
+ r.onend=()=>{r.flush();if(!listening||rec!==r)return;quick=!heard&&!r.done&&Date.now()-t0<1500?quick+1:0;
+  if(quick>=5){listening=false;quick=0;micUI();$("stat").textContent="Micro cứ tự ngắt ngay khi bật ("+(why||"không rõ lý do")+", "+micLang+")."+(IOS?" Trên iPhone: dùng Safari, bật Cài đặt → Cài đặt chung → Bàn phím → Bật đọc chính tả, và thêm bàn phím Tiếng Việt.":"");return}
+  setTimeout(()=>{if(listening&&rec===r)startRec(true)},quick?400*quick:50)};
+ if(navigator.audioSession)navigator.audioSession.type="play-and-record";try{r.start()}catch(err){$("stat").textContent="Micro: không bật được ("+err.message+"), đang thử lại…";setTimeout(()=>{if(listening&&rec===r)startRec(true)},300)}}
 function stopRec(){clearTimeout(tts.wait);if(rec){const r=rec;clearTimeout(r.quiet);r.onend=()=>r.flush();try{r.stop()}catch(err){}}}
 $("mic").onclick=()=>{if(!SR){$("stat").textContent="Trình duyệt này không có nhận dạng giọng nói. Hãy dùng Chrome, Edge hoặc Safari.";return}
- listening=!listening;micUI();if(listening)startRec();else stopRec()};
+ listening=!listening;quick=0;micUI();if(listening)startRec();else stopRec()};
 micUI();
 // Typing: the sentence is translated once, when it is finished: on Enter, or by itself after a 1 second pause (saved to the
 // history, box emptied). "Xem trước" also shows a translation of the unfinished text, which can change as more is typed.
