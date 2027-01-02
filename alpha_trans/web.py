@@ -116,11 +116,13 @@ fetch("/info").then(r=>r.json()).then(j=>{$("info").textContent=j.name+" · "+j.
 const EX=["How was your day? You look a little tired.","Can you remind me to call my mom at seven tonight?","I don't think that's a good idea, but let's try it anyway.","Hôm nay con đi học có vui không?","Anh ơi, cho em hỏi đường ra bến xe với ạ.","Trời sắp mưa rồi, nhớ mang áo mưa theo nhé."];
 const exDir=t=>/[à-ỹđ]/i.test(t)?"vien":"envi";
 EX.forEach(t=>{const b=document.createElement("button");b.textContent=t;b.dataset.d=exDir(t);b.hidden=b.dataset.d!=="envi";b.onclick=()=>{$("src").value=t;go(true)};$("ex").appendChild(b)});
-function seg(id,key,set){$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{$(id).querySelectorAll("button").forEach(x=>x.classList.remove("on"));b.classList.add("on");set(b.dataset[key]);go(false)})}
+function seg(id,key,set,after=()=>go(false)){$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{$(id).querySelectorAll("button").forEach(x=>x.classList.remove("on"));b.classList.add("on");set(b.dataset[key]);after()})}
 // The direction is chosen by hand: it says what to translate from, and which language the microphone listens for.
 function setDir(v){dir=v;$("dir").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.d===v));$("ex").querySelectorAll("button").forEach(x=>x.hidden=x.dataset.d!==v);
  const l=v==="envi"?"en-US":"vi-VN";if(l!==micLang){micLang=l;if(listening&&rec){try{rec.stop()}catch(err){}}}micUI()}      // onend starts it again in the new language
-seg("dir","d",setDir);seg("beam","b",v=>beam=+v);
+// Changing the search mode translates the last sentence again, so that the two can be compared.
+let last=null;
+seg("dir","d",setDir);seg("beam","b",v=>beam=+v,()=>$("src").value.trim()?go(false):last&&go(false,last.text,last.d));
 // Speech: Flash-TTS in a worker, one model per language. Finished translations wait in line and are read one after another.
 const RATE=24000,tts={on:false,models:{},q:[],busy:false,job:0,ctx:null,at:0,src:[],pending:0};
 async function ttsInit(){const i=await ttsInfo();if(!i)return;
@@ -153,8 +155,8 @@ async function translate(save,given,fdir,part){const text=given===undefined?$("s
   const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);$("hh").hidden=false;if(part)part.el=d;
   if($("src").value===text){$("src").value="";$("clear").hidden=true}}   // a finished turn empties the box (unless the next one has already started)
  if(my!==seq)return;
- $("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
- $("stat").textContent="Dịch trong "+Math.round(j.ms)+" ms"+(j.sentences>1?" · "+j.sentences+" câu":"");$("stat").title=j.tokens+" token";result(en2vi?"vi":"en")}
+ last={text,d:fdir||dir};$("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
+ $("stat").textContent="Dịch trong "+Math.round(j.ms)+" ms · "+(width(fdir||dir)>1?"beam 4":"greedy")+(j.sentences>1?" · "+j.sentences+" câu":"");$("stat").title=j.tokens+" token";result(en2vi?"vi":"en")}
 // The buttons under the translation, and the one that empties the input box.
 let lang="vi";
 function result(l){if(l)lang=l;const has=!!$("out").textContent;$("copy").hidden=!has;$("replay").hidden=!(has&&tts.on&&tts.models[lang]);$("copy").textContent="Sao chép"}
