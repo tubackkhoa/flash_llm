@@ -93,14 +93,14 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 </div></details>
 <div class="hhead" id="hh" hidden><span>Lịch sử</span><button id="hclear">Xoá hết</button></div><div class="hist" id="hist"></div>
 <details class="cmp"><summary>5,8 MB, khoảng 2 ms mỗi câu: so với các model khác</summary>
-<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Lệnh nói</th><th>Hội thoại</th><th>Thoại phim</th><th>ms/câu</th></tr>
-<tr class="me"><td>Alpha-Trans</td><td>10M</td><td>36,16 / 34,42</td><td>44,61 / 34,56</td><td>26,29 / 29,20</td><td>1,8</td></tr>
-<tr><td>NLLB-200 distilled</td><td>600M</td><td>x</td><td>x</td><td>24,54 / 30,20</td><td>x</td></tr>
-<tr><td>Hy-MT3 7B (LLM, cần GPU)</td><td>7B</td><td>x</td><td>x</td><td>23,35 / 25,40</td><td>x</td></tr>
-<tr><td>OPUS-MT</td><td>2 × 72M</td><td>31,70 / 30,74</td><td>41,06 / 34,96</td><td>29,64 / 34,02 *</td><td>40,5</td></tr>
-<tr><td>HPLT-v2</td><td>2 × 77M</td><td>38,62 / 37,27</td><td>50,26 / 36,38</td><td>22,57 / 27,05</td><td>46,7</td></tr>
-<tr><td>EnViT5 (giáo viên)</td><td>275M</td><td>38,87 / 38,15</td><td>45,02 / 39,26</td><td>29,77 / 34,41</td><td>x</td></tr></table></div>
-<p>Điểm BLEU chiều Anh→Việt / Việt→Anh, cao hơn là tốt hơn. x: chưa đo. ms/câu: CPU Apple M1, một luồng.
+<div class="tw"><table><tr><th>Model</th><th>Tham số, file</th><th>Lệnh nói</th><th>Hội thoại</th><th>Thoại phim</th><th>ms/câu</th></tr>
+<tr class="me"><td>Alpha-Trans</td><td>10M<br>5,8 MB</td><td>36,16 / 34,42</td><td>44,61 / 34,56</td><td>26,29 / 29,20</td><td>1,8</td></tr>
+<tr><td>NLLB-200 distilled</td><td>600M<br>623 MB</td><td>x</td><td>x</td><td>24,54 / 30,20</td><td>x</td></tr>
+<tr><td>Hy-MT3 7B (LLM, cần GPU)</td><td>7B<br>8,0 GB</td><td>x</td><td>x</td><td>23,35 / 25,40</td><td>x</td></tr>
+<tr><td>OPUS-MT</td><td>2 × 72M<br>147 MB</td><td>31,70 / 30,74</td><td>41,06 / 34,96</td><td>29,64 / 34,02 *</td><td>40,5</td></tr>
+<tr><td>HPLT-v2</td><td>2 × 77M<br>158 MB</td><td>38,62 / 37,27</td><td>50,26 / 36,38</td><td>22,57 / 27,05</td><td>46,7</td></tr>
+<tr><td>EnViT5 (giáo viên)</td><td>275M<br>550 MB</td><td>38,87 / 38,15</td><td>45,02 / 39,26</td><td>29,77 / 34,41</td><td>x</td></tr></table></div>
+<p>Điểm BLEU chiều Anh→Việt / Việt→Anh, cao hơn là tốt hơn. x: chưa đo. File: trọng số model (Alpha-Trans 4 bit; OPUS-MT, HPLT-v2, NLLB int8; EnViT5 16 bit; Hy-MT3 8 bit). ms/câu: CPU Apple M1, một luồng.
 Lệnh nói (MASSIVE) và hội thoại (XNLI) chấm không phân biệt hoa thường, dấu câu; thoại phim chấm có phân biệt, giải mã greedy.
 * OPUS-MT đã học 84% số câu thoại phim dùng để test.</p></details></main><script>
 const $=id=>document.getElementById(id);
