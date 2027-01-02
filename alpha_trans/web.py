@@ -73,8 +73,8 @@ label.chk{display:flex;gap:8px;align-items:center;min-height:24px}label.chk inpu
 .hhead button{border:0;background:none;color:var(--acc);font-size:13px;padding:4px}
 .hist{font-size:15px}.hist div{padding:9px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;padding:0 6px}
 .tw{overflow-x:auto}table{border-collapse:collapse;margin:8px 0;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
-th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}.cmp .tw+p+.tw td,.cmp .tw+p+.tw th{text-align:left;white-space:normal;vertical-align:top}th{font-size:12px;color:var(--mut);font-weight:600}tr.me td{font-weight:600}details p{color:var(--mut);margin:8px 0}
-@media(max-width:500px){details{padding:0 10px}th,td{padding:6px 3px;font-size:12px}}
+th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{font-size:12px;color:var(--mut);font-weight:600}tr.me td{font-weight:600}details p{color:var(--mut);margin:8px 0}
+@media(max-width:500px){details{padding:0 10px}th,td{padding:6px 2px;font-size:11px;white-space:normal}}
 </style></head><body><main>
 <h1>Alpha-Trans</h1><p class="tag">Dịch hội thoại Anh ↔ Việt ngay trên máy của bạn</p>
 <div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
@@ -93,20 +93,16 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}.cmp .
 </div></details>
 <div class="hhead" id="hh" hidden><span>Lịch sử</span><button id="hclear">Xoá hết</button></div><div class="hist" id="hist"></div>
 <details class="cmp"><summary>5,8 MB, khoảng 2 ms mỗi câu: so với các model khác</summary>
-<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>A→V</th><th>V→A</th><th>ms/câu</th></tr>
-<tr class="me"><td>Alpha-Trans</td><td>10M</td><td>26,29</td><td>29,20</td><td>1,8</td></tr>
-<tr><td>NLLB-200</td><td>615M</td><td>24,54</td><td>30,20</td><td>chưa đo</td></tr>
-<tr><td>Hy-MT3 7B</td><td>7B</td><td>23,35</td><td>25,40</td><td>GPU</td></tr>
-<tr><td>HPLT-v2</td><td>2 × 77M</td><td>22,57</td><td>27,05</td><td>46,7</td></tr>
-<tr><td>OPUS-MT</td><td>2 × 72M</td><td>29,64 *</td><td>34,02 *</td><td>40,5</td></tr>
-<tr><td>EnViT5</td><td>275M</td><td>29,77</td><td>34,41</td><td>GPU</td></tr></table></div>
-<p>BLEU trên 3.000 câu thoại phim, chiều Anh→Việt và Việt→Anh (cao hơn là tốt hơn). ms/câu: CPU Apple M1, một luồng. * OPUS-MT đã học 84% số câu test. Trên hai bộ hội thoại khác, HPLT-v2 đạt điểm cao hơn Alpha-Trans (<a href="https://github.com/tubackkhoa/flash_llm/tree/master/alpha_trans#k%E1%BA%BFt-qu%E1%BA%A3">bảng đầy đủ</a>).</p>
-<div class="tw"><table><tr><th>Cùng một câu</th><th>“Probably thrilled... that they got mentioned at all.”</th><th>“Chúng nó còn sướng rơn khi được nhắc đến ấy chứ.”</th></tr>
-<tr class="me"><td>Alpha-Trans</td><td>Có lẽ là họ đã đề cập đến.</td><td>They're even happy when they're mentioned.</td></tr>
-<tr><td>NLLB-200</td><td>Chắc là rất vui... khi họ được nhắc đến.</td><td>—</td></tr>
-<tr><td>HPLT-v2</td><td>Có lẽ là... chắc chắn là họ đã được nhắc đến.</td><td>They are happy to be mentioned.</td></tr>
-<tr><td>OPUS-MT</td><td>Có lẽ rất vui... khi họ được nhắc đến.</td><td>They're happy to be mentioned.</td></tr>
-<tr><td>EnViT5</td><td>Chắc là rất vui khi họ được nhắc tới.</td><td>They were so happy to be reminded of it.</td></tr></table></div></details></main><script>
+<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Lệnh nói</th><th>Hội thoại</th><th>Thoại phim</th><th>ms/câu</th></tr>
+<tr class="me"><td>Alpha-Trans</td><td>10M</td><td>36,16 / 34,42</td><td>44,61 / 34,56</td><td>26,29 / 29,20</td><td>1,8</td></tr>
+<tr><td>NLLB-200 distilled</td><td>600M</td><td>x</td><td>x</td><td>24,54 / 30,20</td><td>x</td></tr>
+<tr><td>Hy-MT3 7B (LLM, cần GPU)</td><td>7B</td><td>x</td><td>x</td><td>23,35 / 25,40</td><td>x</td></tr>
+<tr><td>OPUS-MT</td><td>2 × 72M</td><td>31,70 / 30,74</td><td>41,06 / 34,96</td><td>29,64 / 34,02 *</td><td>40,5</td></tr>
+<tr><td>HPLT-v2</td><td>2 × 77M</td><td>38,62 / 37,27</td><td>50,26 / 36,38</td><td>22,57 / 27,05</td><td>46,7</td></tr>
+<tr><td>EnViT5 (giáo viên)</td><td>275M</td><td>38,87 / 38,15</td><td>45,02 / 39,26</td><td>29,77 / 34,41</td><td>x</td></tr></table></div>
+<p>Điểm BLEU chiều Anh→Việt / Việt→Anh, cao hơn là tốt hơn. x: chưa đo. ms/câu: CPU Apple M1, một luồng.
+Lệnh nói (MASSIVE) và hội thoại (XNLI) chấm không phân biệt hoa thường, dấu câu; thoại phim chấm có phân biệt, giải mã greedy.
+* OPUS-MT đã học 84% số câu thoại phim dùng để test.</p></details></main><script>
 const $=id=>document.getElementById(id);
 // Search width: 0 = by direction. Measured on 3,000 dialogue sentences, beam 4 adds about 0.5 BLEU for Vietnamese -> English
 // and next to nothing for English -> Vietnamese, at 2.5 times the time.
