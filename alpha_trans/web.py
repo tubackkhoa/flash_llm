@@ -87,7 +87,7 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 <details><summary>Tuỳ chọn</summary><div class="opts">
 <label class="chk"><input type="checkbox" id="auto" checked> Tự dịch sau 1 giây ngừng gõ</label>
 <label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
-<label class="chk" title="Bình thường trang đợi trình duyệt chốt xong cả câu rồi mới dịch: chữ đúng hơn, chậm hơn một chút"><input type="checkbox" id="fast"> Khi nói: dịch ngay lúc vừa ngừng, không đợi chốt câu</label>
+<label class="chk" title="Bình thường trang đợi trình duyệt chốt xong cả câu rồi mới dịch: chữ đúng hơn, chậm hơn một chút"><input type="checkbox" id="fast" checked> Khi nói: dịch ngay lúc vừa ngừng, không đợi chốt câu</label>
 <span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> Đọc bản dịch thành tiếng</label>
 <label class="chk" title="Không đeo tai nghe thì micro tạm nghỉ trong lúc loa đang đọc, để không nghe lại chính nó"><input type="checkbox" id="phones"> Đeo tai nghe (nghe và nói cùng lúc)</label></span>
 <div class="seg" id="beam"><button data-b="4" class="on" title="Chính xác hơn; câu chỉ vài từ thì dùng greedy">Beam 4</button><button data-b="1" title="Nhanh gấp đôi">Greedy</button></div>
