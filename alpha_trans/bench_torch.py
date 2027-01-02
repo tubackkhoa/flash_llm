@@ -1,6 +1,6 @@
 """Checkpoints scored in PyTorch with the rounding of a given weight format, for formats the engine does not run yet (4 bit).
 Greedy both ways, the scoring of bench_engine.py.   bench_torch.py TOK_DIR CKPT:BITS [CKPT:BITS ...] -- NAME=EN_FILE,VI_FILE [...]
-BITS: 32 = float, 8 = int8 as the engine, 4 = 4-bit weights (groups of 32) with int8 inputs."""
+BITS: 32 = float, 8 = int8 as the engine, 4 / 3 / 2 = weights in that many bits (groups of 32) with int8 inputs, 4/3 = encoder in 3 bit."""
 import os, re, sys, torch, sacrebleu, sentencepiece as spm
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); argv = sys.argv; sys.argv = argv[:1]
 import train_student as T; from mt_model import MT
@@ -17,8 +17,9 @@ def run(m, S, tag, bs=128):
     return H
 for spec in argv[2:k]:
     path, bits = spec.rsplit(":", 1); ck = torch.load(os.path.expanduser(path), map_location="cpu"); m = MT(**ck["cfg"]); m.load_state_dict(ck["model"]); m.to(dev).eval()
-    if bits != "32": T.make_qat(m, int(bits))
-    n = sum(p.numel() for p in m.parameters()); mb = n * (1 if bits == "8" else 4 if bits == "32" else 0.5 + 2 / 32) / 1e6
+    if bits != "32": b, _, e = bits.partition("/"); T.make_qat(m, int(b), int(e or 0))       # 4/3: 4 bit, encoder 3 bit
+    n = sum(p.numel() for p in m.parameters()); mb = sum(p.numel() * (4 if bits == "32" else 1 if getattr(x, "bits", int(bits.split("/")[0])) == 8 else (getattr(x, "bits", int(bits.split("/")[0])) + 0.5) / 8)
+                                                             for x in m.modules() for p in x.parameters(recurse=False) if p.dim() == 2) / 1e6
     line = f"{os.path.basename(path)} {bits} bit ({n / 1e6:.1f}M params, about {mb:.1f} MB)"
     for name, en, vi in sets:
         e, v = run(m, en, 4), run(m, vi, 5)

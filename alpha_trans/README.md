@@ -11,7 +11,7 @@ Dùng thử (trang tĩnh, không có backend): https://tubackkhoa.github.io/flas
 | Bản | Tham số | Kiến trúc | File | Trên trang |
 |---|---|---|---|---|
 | 10M | 10,0M | encoder 12 lớp + decoder 2 lớp, d 256, FFN 512; 627 nghìn câu đời thường do DeepSeek-flash dịch thay EnViT5 | 10,3 MB int8 | mặc định |
-| 10M 4 bit | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | tuỳ chọn |
+| 5M (10M 4 bit) | 10,0M | bản trên, tinh chỉnh thêm 15.000 bước với trọng số 4 bit (nhóm 32, một hệ số mỗi nhóm) | 5,8 MB | tuỳ chọn |
 
 Bản 4 bit được engine đổi sang int8 lúc nạp, nên chạy nhanh bằng bản int8; lợi ích là tải về và lưu trữ chỉ bằng khoảng một nửa.
 (Tính trực tiếp trên 4 bit chậm hơn khoảng 60% trong thử nghiệm, vì mỗi nhóm 32 trọng số phải nhân thêm hệ số riêng.)
@@ -27,7 +27,7 @@ Mỗi ô: **en→vi greedy / vi→en beam 4**, đúng cách trang web đang ch�
 | Model | Tham số | Thoại phim (3.000 câu) | Câu lệnh nói, MASSIVE (2.393) | Thoại XNLI (1.302) | ms mỗi câu: greedy / beam 4 |
 |---|---|---|---|---|---|
 | **Alpha-Trans 10M** (int8, 10,3 MB) | 10,0M, 2 chiều | 25,20 / 27,57 | 29,99 / 31,13 | 45,70 / 34,66 | 3,0 / 7,0 |
-| **Alpha-Trans 10M 4 bit** (5,8 MB) | 10,0M, 2 chiều | 24,88 / 27,63 | 28,91 / 31,35 | 44,43 / 34,73 | 3,0 / 7,0 |
+| **Alpha-Trans 5M** (10M 4 bit, 5,8 MB) | 10,0M, 2 chiều | 24,88 / 27,63 | 28,91 / 31,35 | 44,43 / 34,73 | 3,0 / 7,0 |
 | Alpha-Trans 10M không DeepSeek (không còn trên trang) | 10,0M, 2 chiều | 25,21 / 27,38 | 29,67 / 30,98 | 45,47 / 35,15 | 3,0 / 6,9 |
 | Alpha-Trans 8,9M (không còn trên trang) | 8,9M, 2 chiều | 24,89 / 26,77 | 28,43 / 30,54 | 44,32 / 34,07 | 2,6 / 6,8 |
 | OPUS-MT | khoảng 72M mỗi chiều | 28,47 / 33,38 (đã thấy bộ test) | 25,33 / 30,23 | 41,06 / 34,96 | 40,5 / 49,2 |

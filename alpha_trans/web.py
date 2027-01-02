@@ -63,6 +63,9 @@ textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;
 .seg.big button{padding:10px 20px;font-size:16px;font-weight:600}.bar.top .mic{padding:10px 18px;font-size:16px}
 #tts:not([hidden]){display:contents}
 .hist{margin-top:18px;font-size:14px}.hist div{padding:7px 0;border-top:1px solid var(--line)}.hist small{color:var(--mut)}.hist button{border:0;background:none;cursor:pointer;font-size:14px;padding:0 6px}
+.cmp{margin-top:22px;font-size:14px;border-top:1px solid var(--line);padding-top:12px}.cmp summary{cursor:pointer;font-weight:600}.cmp .tw{overflow-x:auto}
+.cmp table{border-collapse:collapse;margin:10px 0;min-width:560px;font-size:13px}.cmp th,.cmp td{border-bottom:1px solid var(--line);padding:6px 7px;text-align:right;white-space:nowrap}
+.cmp th:first-child,.cmp td:first-child{text-align:left}.cmp th{font-size:12px;color:var(--mut);font-weight:600}.cmp tr.me td{font-weight:600}.cmp p{color:var(--mut);margin:6px 0}
 </style></head><body><main>
 <h1>Alpha-Trans</h1><div class="sub" id="info"></div>
 <div class="bar top"><div class="seg big" id="dir"><button data-d="envi" class="on">Anh → Việt</button><button data-d="vien">Việt → Anh</button></div>
@@ -75,7 +78,23 @@ textarea{flex:1;width:100%;border:0;outline:0;padding:0;margin:0;font-size:17px;
 </div>
 <div class="grid"><div class="pane"><h2 id="sl">Nguồn</h2><textarea id="src" placeholder="Gõ câu cần dịch… Enter để sang câu mới (Shift+Enter để xuống dòng)" autofocus></textarea></div>
 <div class="pane"><h2 id="tl">Bản dịch</h2><div id="out"></div><div class="stat" id="stat"></div></div></div>
-<div class="ex" id="ex"></div><div class="hist" id="hist"></div></main><script>
+<div class="ex" id="ex"></div><div class="hist" id="hist"></div>
+<details class="cmp" open><summary>So với các model dịch Anh–Việt công khai dưới 100M tham số</summary>
+<p>Alpha-Trans là một model dịch cả hai chiều. Bản 10M nặng 10,3 MB, bản 5M là chính model đó với trọng số 4 bit, nặng 5,8 MB.
+OPUS-MT và HPLT-v2 cần hai model, mỗi chiều một cái, tổng khoảng 145–155M tham số: nhiều gấp khoảng 15 lần, và chậm hơn 13–16 lần mỗi câu.</p>
+<div class="tw"><table><tr><th>Model</th><th>Tham số</th><th>Lệnh nói</th><th>Hội thoại</th><th>Thoại phim</th><th>ms/câu</th></tr>
+<tr class="me"><td>Alpha-Trans 10M</td><td>10M</td><td>29,99 / 31,13</td><td>45,70 / 34,66</td><td>25,20 / 27,57</td><td>3,0</td></tr>
+<tr class="me"><td>Alpha-Trans 5M</td><td>10M, 4 bit</td><td>28,91 / 31,35</td><td>44,43 / 34,73</td><td>24,88 / 27,63</td><td>3,0</td></tr>
+<tr><td>OPUS-MT</td><td>2 × 72M</td><td>25,33 / 30,23</td><td>41,06 / 34,96</td><td>28,47 / 33,38 *</td><td>40,5</td></tr>
+<tr><td>HPLT-v2</td><td>2 × 77M</td><td>31,21 / 36,94</td><td>50,26 / 36,38</td><td>21,49 / 25,79</td><td>46,7</td></tr>
+<tr><td>EnViT5 (giáo viên)</td><td>275M</td><td>30,99 / 37,83</td><td>45,02 / 39,26</td><td>28,83 / 33,41</td><td>GPU</td></tr></table></div>
+<p>Mỗi ô là điểm BLEU chiều Anh → Việt / Việt → Anh, cao hơn là sát bản dịch của người hơn. Ba bộ test: 2.393 câu lệnh nói với trợ lý (MASSIVE),
+1.302 câu hội thoại điện thoại và trực tiếp (XNLI), 3.000 câu thoại phim. Tốc độ đo trên CPU Apple M1, một luồng, giải mã greedy.</p>
+<p>Chỗ hơn: vượt OPUS-MT ở chiều Anh → Việt trên cả hai bộ hội thoại (hơn 3,4–4,7 điểm) và ngang nó ở chiều Việt → Anh; hơn HPLT-v2 trên thoại phim; gần bằng chính giáo viên EnViT5 ở chiều Anh → Việt.
+Chỗ kém: HPLT-v2 cao hơn trên MASSIVE và XNLI, nhiều nhất ở chiều Việt → Anh trên câu lệnh nói (36,94 so với 31,13).</p>
+<p>* OPUS-MT được train bằng phụ đề phim có chứa 84% số câu của bộ thoại phim này, nên điểm của nó ở cột đó không so được.</p>
+<p>Vì sao chiều Việt → Anh kém hơn (giả thuyết, chưa kiểm chứng): dữ liệu tiếng Việt đời thường chỉ có 721 nghìn câu so với 2,5 triệu câu tiếng Anh, và phần lớn cặp Việt → Anh còn lại có câu nguồn tiếng Việt do máy dịch ra chứ không phải người viết.
+Một phần nữa là do sức chứa của model 10M: giáo viên EnViT5 vẫn cao hơn 4–7 điểm ở chiều này.</p></details></main><script>
 const $=id=>document.getElementById(id);
 // Search width: 0 = by direction. Measured on 3,000 dialogue sentences, beam 4 adds about 0.5 BLEU for Vietnamese -> English
 // and next to nothing for English -> Vietnamese, at 2.5 times the time.
