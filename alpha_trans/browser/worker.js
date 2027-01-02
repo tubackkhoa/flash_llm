@@ -8,7 +8,7 @@ import { Tokenizer, sentences, EOS, TAG } from "./tokenizer.js";
 let tok, engine;
 
 async function init(MODEL, want) {
-  const t = performance.now(), cfg = await (await fetch(MODEL + "vocab.json")).json(); tok = new Tokenizer(cfg.pieces, cfg.scores);
+  const t = performance.now(), cfg = await (await fetch(MODEL + "vocab.json", { cache: "no-cache" })).json(); tok = new Tokenizer(cfg.pieces, cfg.scores);
   const ort = cfg.layers && (want === "ort" || !cfg.model), mod = await import(ort ? "./engine_ort.js" : "./engine_wasm.js");
   engine = await mod.load(cfg, MODEL, (loaded, total) => postMessage({ type: "progress", loaded, total }));
   const load = performance.now() - t; await translate("Hello.", "envi", 1);                       // first run: memory and code warm up

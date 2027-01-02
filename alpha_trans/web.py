@@ -89,7 +89,7 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 <label class="chk"><input type="checkbox" id="live"> Xem trước khi đang gõ hoặc nói</label>
 <span id="tts" hidden><label class="chk"><input type="checkbox" id="speak" checked> Đọc bản dịch thành tiếng</label>
 <label class="chk" title="Không đeo tai nghe thì micro tạm nghỉ trong lúc loa đang đọc, để không nghe lại chính nó"><input type="checkbox" id="phones"> Đeo tai nghe (nghe và nói cùng lúc)</label></span>
-<div class="seg" id="beam"><button data-b="0" class="on" title="Việt → Anh dùng beam 4 (chính xác hơn rõ ở chiều này), Anh → Việt dùng greedy (nhanh hơn, điểm gần như bằng)">Tự chọn</button><button data-b="4">Beam 4</button><button data-b="1">Greedy</button></div>
+<div class="seg" id="beam"><button data-b="0" class="on" title="Beam 4 cho Việt → Anh và cho câu dài (từ 8 từ); câu Anh ngắn dùng greedy">Tự chọn</button><button data-b="4">Beam 4</button><button data-b="1">Greedy</button></div>
 </div></details>
 <div class="hhead" id="hh" hidden><span>Lịch sử</span><button id="hclear">Xoá hết</button></div><div class="hist" id="hist"></div>
 <details class="cmp"><summary>5,8 MB, khoảng 2 ms mỗi câu: so với các model khác</summary>
@@ -104,9 +104,9 @@ th:first-child,td:first-child{text-align:left}.cmp table+p{font-size:13px}th{fon
 Lệnh nói (MASSIVE) và hội thoại (XNLI) chấm không phân biệt hoa thường, dấu câu; thoại phim chấm có phân biệt, giải mã greedy.
 * OPUS-MT đã học 84% số câu thoại phim dùng để test.</p></details></main><script>
 const $=id=>document.getElementById(id);
-// Search width: 0 = by direction. Measured on 3,000 dialogue sentences, beam 4 adds about 0.5 BLEU for Vietnamese -> English
-// and next to nothing for English -> Vietnamese, at 2.5 times the time.
-const width=d=>beam||(d==="vien"?4:1);
+// Search width: 0 = chosen by the page. Beam 4 for Vietnamese -> English, and for English -> Vietnamese when a sentence has LONG words
+// or more (on those it adds about 1 BLEU); greedy otherwise. Beam 4 takes about twice the time.
+const LONG=8,width=(d,text)=>beam||(d==="vien"||text.split(/[.!?…]\\s+|\\n+/).some(x=>x.trim().split(/\\s+/).length>=LONG)?4:1);
 let dir="envi",beam=0,timer=null,seq=0;
 /*BACKEND*/
 const mt=(text,direction,beam)=>fetch("/translate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,direction,beam})}).then(r=>r.json()).catch(e=>({error:e.message}));
@@ -150,13 +150,13 @@ addEventListener("pointerdown",ttsAudio);addEventListener("keydown",ttsAudio);  
 $("speak").onchange=()=>{if(!$("speak").checked)ttsStop()};
 async function go(save,...a){if(save)tts.pending++;try{await translate(save,...a)}finally{if(save)tts.pending--}}
 async function translate(save,given,fdir,part){const text=given===undefined?$("src").value:given;if(!text.trim()){$("out").textContent="";$("stat").textContent="";result();return}
- const my=++seq;const j=await mt(text,fdir||dir,width(fdir||dir));if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
+ const my=++seq;const j=await mt(text,fdir||dir,width(fdir||dir,text));if(j.error){if(my===seq)$("stat").textContent="Lỗi: "+j.error;return}
  if(save&&j.text){const lang=j.direction==="envi"?"vi":"en";say(j.text,lang);
   const d=document.createElement("div");d.innerHTML="<small></small><br><span></span>";if(tts.models[lang]){const b=document.createElement("button");b.textContent="🔊";b.title="Đọc lại";b.onclick=()=>say(d.querySelector("span").textContent,lang,true);d.append(b)}d.querySelector("small").textContent=text;d.querySelector("span").textContent=j.text;$("hist").prepend(d);$("hh").hidden=false;if(part)part.el=d;
   if($("src").value===text){$("src").value="";$("clear").hidden=true}}   // a finished turn empties the box (unless the next one has already started)
  if(my!==seq)return;
  last={text,d:fdir||dir};$("out").textContent=j.text;const en2vi=j.direction==="envi";$("tl").textContent="Bản dịch · "+(en2vi?"tiếng Việt":"tiếng Anh");
- $("stat").textContent="Dịch trong "+Math.round(j.ms)+" ms · "+(width(fdir||dir)>1?"beam 4":"greedy")+(j.sentences>1?" · "+j.sentences+" câu":"");$("stat").title=j.tokens+" token";result(en2vi?"vi":"en")}
+ $("stat").textContent="Dịch trong "+Math.round(j.ms)+" ms · "+(width(fdir||dir,text)>1?"beam 4":"greedy")+(j.sentences>1?" · "+j.sentences+" câu":"");$("stat").title=j.tokens+" token";result(en2vi?"vi":"en")}
 // The buttons under the translation, and the one that empties the input box.
 let lang="vi";
 function result(l){if(l)lang=l;const has=!!$("out").textContent;$("copy").hidden=!has;$("replay").hidden=!(has&&tts.on&&tts.models[lang]);$("copy").textContent="Sao chép"}
@@ -197,7 +197,7 @@ function startRec(){if(!$("phones").checked&&speaking()){clearTimeout(tts.wait);
  // utterance was cut at a pause, or the words differ, it is translated again as one sentence: the first history entry is
  // corrected in place and the other pieces are removed.
  const merge=async(parts,t)=>{await Promise.all(parts.map(p=>p.done));const kept=parts.filter(p=>p.el);if(!kept.length)return;
-  const j=await mt(t,d,width(d));if(j.error||!j.text)return;const newest=kept.some(p=>p.el===$("hist").firstChild),el=kept[0].el;
+  const j=await mt(t,d,width(d,t));if(j.error||!j.text)return;const newest=kept.some(p=>p.el===$("hist").firstChild),el=kept[0].el;
   el.querySelector("small").textContent=t;el.querySelector("span").textContent=j.text;el.classList.add("fixed");for(const p of kept.slice(1))if(p.el!==el)p.el.remove();
   if(newest){$("out").textContent=j.text;result(d==="envi"?"vi":"en")}};
  const final=(i,w)=>{const g=r.seg[i];if(g&&g.fin)return;clearTimeout(r.quiet);r.pending=null;if(!g){commit(i,w.join(" "));if(r.seg[i])r.seg[i].fin=true;return}

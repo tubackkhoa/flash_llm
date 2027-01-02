@@ -2,7 +2,7 @@
 // The file is streamed straight into the engine's memory, so the model is held once.
 export async function load(cfg, base, progress) {
   const bin = await (await fetch(new URL("alpha_trans.wasm", import.meta.url))).arrayBuffer(), X = (await WebAssembly.instantiate(bin, {})).instance.exports;
-  const r = await fetch(base + cfg.model); if (!r.ok) throw new Error(cfg.model + ": " + r.status);
+  const r = await fetch(base + cfg.model, { cache: "no-cache" });      // unchanged: the server says so and the stored copy is used if (!r.ok) throw new Error(cfg.model + ": " + r.status);
   const total = cfg.bytes, ptr = X.at_alloc(total) >>> 0, reader = r.body.getReader(); if (!ptr) throw new Error("không đủ bộ nhớ cho model"); let at = 0, last = 0;
   for (;;) { const { done, value } = await reader.read(); if (done) break;
     if (at + value.length > total) throw new Error("model file is larger than vocab.json says");

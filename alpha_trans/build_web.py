@@ -11,7 +11,7 @@ also holds the ONNX graphs of export_web.py, ONNX Runtime Web is added (npm, or 
 onnxruntime-web package) and ?engine=ort uses it.
 --tts is a built Flash-TTS page (chotu-tts/out/web); it is copied to SITE/tts so that translations are spoken, "" = text only.
 """
-import argparse, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+import hashlib, argparse, json, os, re, shutil, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ORT_VERSION = "1.31.1"; ORT_FILES = ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]
@@ -30,12 +30,18 @@ def main():
     (site / "models/index.json").write_text(json.dumps([{k: m[k] for k in ("id", "label", "dir", "params_m", "mb", "bits")} for m in models], ensure_ascii=False), encoding="utf-8")
     sys.path.insert(0, str(HERE)); from web import PAGE
     page, n = re.subn(r"/\*BACKEND\*/.*?/\*END\*/", lambda _: (HERE / "browser/backend.js").read_text(encoding="utf-8").strip(), PAGE, flags=re.S); assert n == 1
-    (site / "index.html").write_text(page, encoding="utf-8")
     if (site / "mt").exists(): shutil.rmtree(site / "mt")
-    (site / "mt").mkdir()
-    for f in ["worker.js", "tokenizer.js"] + ["engine_wasm.js"] * own + ["engine_ort.js"] * onnx: shutil.copy(HERE / "browser" / f, site / "mt" / f)
+    files = [HERE / "browser" / f for f in ["worker.js", "tokenizer.js"] + ["engine_wasm.js"] * own + ["engine_ort.js"] * onnx]
     if own:
-        subprocess.run(["sh", str(HERE / "engine/build.sh")], check=True, stdout=subprocess.DEVNULL); shutil.copy(HERE / "engine/build/alpha_trans.wasm", site / "mt/alpha_trans.wasm")
+        subprocess.run(["sh", str(HERE / "engine/build.sh")], check=True, stdout=subprocess.DEVNULL); files.append(HERE / "engine/build/alpha_trans.wasm")
+    # The release is named after its contents (page, engine, models): the scripts get new addresses, and an open or stored page sees the change.
+    h = hashlib.sha256(page.encode())
+    for f in files + sorted((site / "models").glob("*/*")): h.update(f.read_bytes())
+    build = h.hexdigest()[:10]; (site / "mt" / build).mkdir(parents=True)
+    for f in files: shutil.copy(f, site / "mt" / build / f.name)
+    (site / "version.json").write_text(json.dumps(build))
+    n = page.count("<script>"); assert n == 1
+    (site / "index.html").write_text(page.replace("<script>", f'<script>\nconst BUILD="{build}";', 1), encoding="utf-8")
     ort = site / "ort"
     if not onnx: shutil.rmtree(ort, ignore_errors=True)
     elif a.ort or not all((ort / f).exists() for f in ORT_FILES):
