@@ -16,11 +16,11 @@ function mtStart(m){const old=mtOk;mtLoaded=new Promise(a=>mtOk=a);if(old)old(fa
  w.postMessage({type:"init",model:new URL(m.dir,location.href).href,engine:mtQ.get("engine")||""})}
 const mt=async(text,direction,beam)=>{for(;;){const p=mtLoaded,ok=await p;if(p!==mtLoaded)continue;if(!ok)return{error:"model chưa tải được"};break}
  return new Promise(a=>{mtJobs.set(++mtId,a);mtw.postMessage({type:"translate",id:mtId,text,direction,beam})})};
-fetch("models/index.json").then(r=>r.json()).then(list=>{let saved=null;try{saved=localStorage.getItem("alpha-trans-model")}catch(e){}
+fetch("models/index.json").then(r=>r.json()).then(list=>{let saved=null;try{saved=localStorage.getItem("alpha-trans-bits")}catch(e){}
  const first=list.find(m=>m.id===mtQ.get("model"))||list.find(m=>m.id===saved)||list[0];
  if(list.length>1){const s=document.createElement("div");s.className="seg";s.id="model";s.title="Model dịch";
   for(const m of list){const b=document.createElement("button");b.textContent=m.label;b.title=m.params_m.toFixed(0)+"M tham số, "+m.mb.toFixed(1)+" MB"+(m.bits===4?" (4 bit)":"");b.classList.toggle("on",m===first);
-   b.onclick=()=>{if(b.classList.contains("on"))return;s.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));try{localStorage.setItem("alpha-trans-model",m.id)}catch(e){}mtStart(m);go(false)};s.append(b)}
-  $("dir").after(s)}
+   b.onclick=()=>{if(b.classList.contains("on"))return;s.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));try{localStorage.setItem("alpha-trans-bits",m.id)}catch(e){}mtStart(m);go(false)};s.append(b)}
+  $("beam").before(s)}
  mtStart(first)}).catch(e=>{$("info").textContent="Không đọc được danh sách model: "+e.message;mtOk(false)});
 const ttsInfo=()=>fetch("tts/version.json").then(r=>r.ok?r.json():null).then(v=>v?{base:"tts/"+v+"/"}:null).catch(()=>null);
