@@ -221,11 +221,12 @@ function startRec(again){if(!$("phones").checked&&speaking()){clearTimeout(tts.w
   const g=r.seg[p],text=w.slice(g?g.n:0).join(" ");if(!text)return;
   $("src").value=text;if($("live").checked){clearTimeout(timer);timer=setTimeout(()=>go(false,undefined,d),150)}
   clearTimeout(r.quiet);r.pending=[p,text];if(fast)r.quiet=setTimeout(()=>commit(p,text),quietFor(text))};      // else only the final text is translated
- r.onerror=e=>{why=e.error;if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
+ r.onerror=e=>{why=e.error+(e.message?" "+e.message:"");if(e.error==="no-speech"||e.error==="aborted")return;       // both are normal: a silence, or the page's own restart
   $("stat").textContent="Micro: "+(SR_ERR[e.error]||e.error)+".";listening=false;micUI()};
  r.flush=()=>{if(r.pending)commit(...r.pending)};      // the session ended before the browser made the words final: keep them
- r.onend=()=>{r.flush();if(!listening||rec!==r)return;quick=!heard&&!r.done&&Date.now()-t0<1500?quick+1:0;
-  if(quick>=5){listening=false;quick=0;micUI();$("stat").textContent="Micro cứ tự ngắt ngay khi bật ("+(why||"không rõ lý do")+", "+micLang+")."+(IOS?" Trên iPhone: dùng Safari, bật Cài đặt → Cài đặt chung → Bàn phím → Bật đọc chính tả, và thêm bàn phím Tiếng Việt.":"");return}
+ r.onend=()=>{r.flush();if(!listening||rec!==r)return;const system=/kAFAssistantErrorDomain/.test(why);      // the phone's own speech service failed: trying again does not help
+  quick=!heard&&!r.done&&Date.now()-t0<1500?quick+1:0;
+  if(system||quick>=5){listening=false;quick=0;micUI();$("stat").textContent=(system?"Dịch vụ nhận dạng giọng nói của máy đang lỗi với "+(micLang==="vi-VN"?"tiếng Việt":"tiếng Anh"):"Micro cứ tự ngắt ngay khi bật")+" ("+(why||"không rõ lý do")+")."+(IOS?" Cách nói vẫn dùng được: chạm vào ô nhập rồi bấm nút micro trên bàn phím iPhone (chọn bàn phím Tiếng Việt); trang sẽ tự dịch.":"");return}
   setTimeout(()=>{if(listening&&rec===r)startRec(true)},quick?400*quick:50)};
  if(navigator.audioSession)navigator.audioSession.type="play-and-record";try{r.start()}catch(err){$("stat").textContent="Micro: không bật được ("+err.message+"), đang thử lại…";setTimeout(()=>{if(listening&&rec===r)startRec(true)},300)}}
 function stopRec(){clearTimeout(tts.wait);if(rec){const r=rec;clearTimeout(r.quiet);r.onend=()=>r.flush();try{r.stop()}catch(err){}}}
